@@ -89,7 +89,7 @@ struct RoutePreviewPanel: View {
                                 .background(Capsule().fill(Color.green.opacity(0.18))).foregroundStyle(.green)
                         }
                     }
-                    Text([Fmt.navDistance(r.distance), r.name.isEmpty ? nil : "عبر \(r.name)"].compactMap { $0 }.joined(separator: " · "))
+                    Text([Fmt.navDistance(r.distance), r.name.isEmpty ? nil : "عبر \(r.name)", r.usesDirt ? "يشمل ردمية" : nil].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()

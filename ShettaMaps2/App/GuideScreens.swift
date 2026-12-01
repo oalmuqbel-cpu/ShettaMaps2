@@ -49,6 +49,21 @@ enum GuideScreens {
         case "filter":
             UserDefaults.standard.set("rawdah,valley", forKey: SettingsKeys.landmarkKinds)
             mapManager.send(.focus(here, spanMeters: 160_000))
+        case "corruptstyle":
+            // محاكاة تحديث التطبيق: iOS يغيّر مسار مجلد التطبيق فيصير المسار المحفوظ في النمط قديمًا.
+            // التشغيل التالي يجب أن يصلحه تلقائيًا وتظهر الخريطة.
+            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].path
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: dir + "/OfflineMaps")) ?? []
+            for f in files where f.hasSuffix("-style.json") {
+                let p = dir + "/OfflineMaps/" + f
+                if var text = try? String(contentsOfFile: p, encoding: .utf8) {
+                    text = text.replacingOccurrences(of: dir, with: "/var/old-container/Library/Application Support")
+                    text = text.replacingOccurrences(of: dir.replacingOccurrences(of: "/", with: "\\/"),
+                                                     with: "\\/var\\/old-container\\/Library\\/Application Support")
+                    try? text.write(toFile: p, atomically: true, encoding: .utf8)
+                    glog("corrupted \(f) stillHasPath=\(text.contains(dir))")
+                }
+            }
         case "resume":
             // تسجيل انقطع (كأن النظام أغلق التطبيق): يظهر سؤال «تكمل على مسارك؟»
             let ctx = env.container.mainContext

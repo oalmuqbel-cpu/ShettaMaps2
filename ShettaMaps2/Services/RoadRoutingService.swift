@@ -26,6 +26,8 @@ struct RoadRoute: Equatable {
     var name: String = ""
     /// المسافة المستقيمة الباقية من نهاية الطريق إلى الوجهة (إذا كانت الوجهة في البر بعيدًا عن أي طريق).
     var offRoadTail: Double = 0
+    /// جزء من الطريق على ردميات من بيانات سَمْت (مسجلة أو مرصودة) لا على شبكة الطرق.
+    var usesDirt = false
 
     static func == (a: RoadRoute, b: RoadRoute) -> Bool {
         a.distance == b.distance && a.steps == b.steps && a.coordinates.count == b.coordinates.count
@@ -56,17 +58,39 @@ enum RoadRoutingService {
     static func routes(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D, alternatives: Bool = true) async throws -> [RoadRoute] {
         if let g = RouteGraphStore.shared.graph(covering: from, to) {
             let count = alternatives ? 3 : 1
-            return try await Task.detached(priority: .userInitiated) {
+            let list = try await Task.detached(priority: .userInitiated) {
                 try OfflineRouter.routes(on: g, from: from, to: to, alternatives: count)
             }.value.map { withOffRoadTail($0, to: to) }
+            return await continueOnDirt(list, to: to)
         }
         do {
-            return try await appleRoutes(from: from, to: to, alternatives: alternatives).map { withOffRoadTail($0, to: to) }
+            let list = try await appleRoutes(from: from, to: to, alternatives: alternatives).map { withOffRoadTail($0, to: to) }
+            return await continueOnDirt(list, to: to)
         } catch {
             // في السعودية: لا توجيهات من Apple، فالمطلوب تنزيل طرق الملاحة للمنطقة
             if RouteGraphStore.shared.suggestedRegion(for: from, to) != nil || isSaudi(from) { throw OfflineRouter.RouterError.noGraph }
             throw error
         }
+    }
+
+    /// الوجهة في البر بعيدًا عن الطرق: نكمل على الردميات المسجلة والمرصودة حولها إن وُجدت (تنزّل بياناتها تلقائيًا).
+    @MainActor
+    static func continueOnDirt(_ routes: [RoadRoute], to destination: CLLocationCoordinate2D) async -> [RoadRoute] {
+        guard routes.contains(where: { $0.offRoadTail > 0 }) else { return routes }
+        let pad = 0.2
+        let sw = CLLocationCoordinate2D(latitude: destination.latitude - pad, longitude: destination.longitude - pad)
+        let ne = CLLocationCoordinate2D(latitude: destination.latitude + pad, longitude: destination.longitude + pad)
+        let store = DirtRoadsStore.shared
+        if await NetworkMonitor.shared.isOnline { await store.download(sw: sw, ne: ne, auto: true) }
+        let tracks = store.roads(sw: sw, ne: ne, limit: 8_000, includeDetected: true)
+            .map { DirtTailRouter.Track(coordinates: $0.coordinates, detected: $0.kind == .detected) }
+        guard !tracks.isEmpty else { return routes }
+        return await Task.detached(priority: .userInitiated) {
+            routes.map { r in
+                guard r.offRoadTail > 0, let ext = DirtTailRouter.extend(r, to: destination, tracks: tracks) else { return r }
+                return withOffRoadTail(ext, to: destination)
+            }
+        }.value
     }
 
     /// أبعد من هذا عن نهاية الطريق تُعد الوجهة خارج الطرق (في البر).

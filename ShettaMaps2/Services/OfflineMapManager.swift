@@ -477,12 +477,26 @@ final class OfflineMapManager: ObservableObject {
     }
 
     /// يعيد كتابة أنماط المناطق المثبتة سابقًا بالتعديلات الجديدة (دون إعادة تنزيل الخرائط).
+    /// ملف النمط يحفظ مسار الخريطة والخطوط كاملًا، ونظام iOS يغيّر مسار مجلد التطبيق عند كل تحديث،
+    /// فيبقى النمط يشير لمجلد لم يعد موجودًا وتظهر الخريطة بيضاء دون إنترنت. لذلك يُعاد كتابته عند التشغيل
+    /// كلما تغيّر المسار (أو تغيّر إصدار تعديلات النمط).
     private func refreshRegionStylesIfNeeded() {
         let key = "regionStyleVersion"
-        guard UserDefaults.standard.integer(forKey: key) < Self.regionStyleVersion else { return }
+        let versionChanged = UserDefaults.standard.integer(forKey: key) < Self.regionStyleVersion
         let dir = RegionPackService.styleDir
-        if FileManager.default.fileExists(atPath: dir.appendingPathComponent("style.json").path) {
-            for t in tilesets where t.fileName.hasPrefix("region-") { try? writeVectorStyle(for: t, styleDir: dir) }
+        let hasStylePack = FileManager.default.fileExists(atPath: dir.appendingPathComponent("style.json").path)
+        for t in tilesets {
+            guard let url = styleFileURL(for: t) else { continue }
+            let current = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            let tilesPath = tilesDirectory.appendingPathComponent(t.fileName).path
+            // المسار مكتوب في JSON بشرطات مائلة مهربة أحيانًا
+            let pathOK = current.contains(tilesPath) || current.contains(tilesPath.replacingOccurrences(of: "/", with: "\\/"))
+            guard versionChanged || !pathOK else { continue }
+            if t.fileName.hasPrefix("region-") {
+                if hasStylePack { try? writeVectorStyle(for: t, styleDir: dir) }
+            } else if t.format != "pbf" {
+                try? writeRasterStyle(for: t)
+            }
         }
         UserDefaults.standard.set(Self.regionStyleVersion, forKey: key)
     }

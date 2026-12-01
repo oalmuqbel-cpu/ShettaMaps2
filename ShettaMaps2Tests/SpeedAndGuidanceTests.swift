@@ -1021,3 +1021,38 @@ final class PlaceNameKeyTests: XCTestCase {
         XCTAssertNotEqual(MapScreen.nameKey("وادي لبن"), MapScreen.nameKey("وادي حنيفة"))
     }
 }
+
+final class DirtTailRouterTests: XCTestCase {
+    /// طريق مستقيم شرقًا ١٠ كم، وردمية تتفرع منه عند منتصفه شمالًا ٣ كم، والوجهة قرب نهاية الردمية.
+    private func setup() -> (RoadRoute, CLLocationCoordinate2D, [DirtTailRouter.Track]) {
+        let start = CLLocationCoordinate2D(latitude: 24.0, longitude: 46.0)
+        let road = (0...100).map { GeoMath.destination(from: start, distance: Double($0) * 100, bearing: 90) }
+        let mid = road[50]
+        let track = (0...30).map { GeoMath.destination(from: mid, distance: Double($0) * 100, bearing: 0) }
+        let dest = GeoMath.destination(from: track.last!, distance: 120, bearing: 0)
+        let steps = [RoadStep(instruction: "الوصول إلى الوجهة", distance: 10_000, endCoordinate: road.last!, startCoordinate: start)]
+        let route = RoadRoutingService.withOffRoadTail(
+            RoadRoute(coordinates: road, steps: steps, distance: 10_000, expectedTravelTime: 600), to: dest)
+        return (route, dest, [DirtTailRouter.Track(coordinates: track, detected: false)])
+    }
+
+    func testContinuesOnDirtTrackToDestination() throws {
+        let (route, dest, tracks) = setup()
+        XCTAssertGreaterThan(route.offRoadTail, 3000, "قبل: الطريق ينتهي بعيدًا عن الوجهة")
+        let ext = try XCTUnwrap(DirtTailRouter.extend(route, to: dest, tracks: tracks))
+        let final = RoadRoutingService.withOffRoadTail(ext, to: dest)
+        XCTAssertTrue(final.usesDirt)
+        XCTAssertEqual(final.offRoadTail, 0, "بعد: الردمية توصل لقرب الوجهة")
+        XCTAssertLessThan(GeoMath.distance(final.coordinates.last!, dest), 150)
+        XCTAssertTrue(final.steps.contains { $0.instruction.hasPrefix("ادخل الردمية") })
+        // التفرّع عند منتصف الطريق (٥ كم) لا في نهايته
+        XCTAssertEqual(final.distance, 5_000 + 3_000, accuracy: 250)
+    }
+
+    func testIgnoresUnrelatedTracks() {
+        let (route, dest, _) = setup()
+        // ردمية بعيدة عن الطريق والوجهة لا تُستخدم
+        let far = (0...10).map { GeoMath.destination(from: .init(latitude: 24.5, longitude: 46.5), distance: Double($0) * 100, bearing: 0) }
+        XCTAssertNil(DirtTailRouter.extend(route, to: dest, tracks: [.init(coordinates: far, detected: true)]))
+    }
+}
