@@ -7,9 +7,13 @@ final class RouteGraph {
     enum GraphError: Error { case badFile }
 
     static let flagOneway: UInt8 = 1, flagReverse: UInt8 = 2, flagRoundabout: UInt8 = 4, flagToll: UInt8 = 8
+    /// طريق غير معبد (ردمية أو طريق ترابي).
+    static let flagUnpaved: UInt8 = 16
+    /// رقم فئة الردميات (highway=track) في ملف الشبكة.
+    static let trackClass = 14
     static let classNames = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
                              "living_street", "motorway_link", "trunk_link", "primary_link", "secondary_link",
-                             "tertiary_link", "service"]
+                             "tertiary_link", "service", "track"]
 
     private let data: Data
     let vertexCount: Int, edgeCount: Int, directedCount: Int, geomCount: Int, namesBytes: Int

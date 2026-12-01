@@ -80,7 +80,7 @@ enum RoadRoutingService {
         var r = route
         r.offRoadTail = gap
         if !r.steps.isEmpty {
-            r.steps[r.steps.count - 1].instruction = "نهاية الطريق: أكمل بخط مستقيم إلى الوجهة (\(Fmt.navDistance(gap)))"
+            r.steps[r.steps.count - 1].instruction = "نهاية الطريق المعروف: أكمل بخط مستقيم إلى الوجهة (\(Fmt.navDistance(gap)))"
         }
         return r
     }

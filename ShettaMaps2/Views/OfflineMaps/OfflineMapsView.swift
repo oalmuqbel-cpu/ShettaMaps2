@@ -323,6 +323,11 @@ extension OfflineMapsView {
                         if let p = roadGraphs.progress[g.id] {
                             ProgressView(value: p).frame(width: 80)
                             Button { roadGraphs.cancel(g.id) } label: { Image(systemName: "xmark.circle") }.buttonStyle(.borderless)
+                        } else if roadGraphs.hasUpdate(g.id) {
+                            Button { roadGraphs.download(g.id) } label: {
+                                Label("تحديث", systemImage: "arrow.triangle.2.circlepath").font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered).disabled(!network.isOnline)
                         } else if roadGraphs.isInstalled(g.id) {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                             Button(role: .destructive) { roadGraphs.delete(g.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
@@ -339,7 +344,7 @@ extension OfflineMapsView {
         } header: {
             Text("طرق الملاحة (طريق السيارة دون إنترنت)")
         } footer: {
-            Text("تُحسب بها طرق السيارة ومنعطفاتها داخل الجوال دون إنترنت. شبكة الطرق من OpenStreetMap، ووقت الوصول تقديري من نوع الطريق وحد السرعة دون زحمة مباشرة.")
+            Text("تُحسب بها طرق السيارة ومنعطفاتها داخل الجوال دون إنترنت، وتشمل الردميات المسجلة. شبكة الطرق من OpenStreetMap، ووقت الوصول تقديري من نوع الطريق وحد السرعة دون زحمة مباشرة.")
         }
         .task { if roadGraphs.manifest == nil { await roadGraphs.loadManifest() } }
     }

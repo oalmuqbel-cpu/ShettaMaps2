@@ -142,3 +142,30 @@ final class MapManager: ObservableObject {
         return (sw, ne)
     }
 }
+
+/// التقريب التلقائي أثناء القيادة (مثل قوقل): يبتعد في الطريق الطويل الفاضي وعلى السرعات العالية،
+/// ويقترب قبل المنعطف. القيمة مسافة الكاميرا بالمتر (MapKit)، وتُحوَّل لمستوى تكبير في MapLibre.
+enum DrivingZoom {
+    static func distance(speedKmh: Double?, toNextTurn: Double?) -> Double {
+        let v = max(0, speedKmh ?? 0)
+        var d: Double
+        switch v {
+        case ..<25: d = 500
+        case ..<60: d = 700
+        case ..<90: d = 1_000
+        case ..<115: d = 1_400
+        default: d = 1_800
+        }
+        if let t = toNextTurn {
+            if t < 350 { d = min(d, 450) }
+            else if t < 900 { d = min(d, 700) }
+            else if t > 4_000, v >= 60 { d *= 1.25 }
+        }
+        return min(max(d, 400), 2_300)
+    }
+
+    /// مستوى تكبير MapLibre المقابل لمسافة الكاميرا (٧٠٠ م ≈ ١٦٫٥).
+    static func zoomLevel(forDistance d: Double) -> Double {
+        min(18, max(12, 16.5 - log2(d / 700)))
+    }
+}

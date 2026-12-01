@@ -172,13 +172,29 @@ final class CarPlayMapViewController: UIViewController {
         layoutOverlays()
     }
 
+    /// مكان العداد: بحجم زر الخريطة تقريبًا، في جهة النهاية فوق عمود الأزرار مباشرة.
+    nonisolated static func gaugeFrame(in b: CGRect, inset: UIEdgeInsets) -> CGRect {
+        let usableH = b.height - inset.top - inset.bottom
+        let g = min(64, max(54, usableH * 0.13))
+        let buttonsTop = b.height - inset.bottom - mapButtonsStackHeight
+        let y = min(max(inset.top + 6, buttonsTop - g - 10), b.height - inset.bottom - g - 6)
+        return CGRect(x: b.width - inset.right - 6 - g, y: y, width: g, height: g)
+    }
+
+    /// ارتفاع عمود أزرار الخريطة التقريبي (٤ أزرار بحجم يصل إلى ٤٨ نقطة مع المسافات والهامش).
+    nonisolated static let mapButtonsStackHeight: CGFloat = 4 * 48 + 3 * 8 + 10
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        layoutOverlays()
+    }
+
     private func layoutOverlays() {
         let b = view.bounds, inset = view.safeAreaInsets
         guard b.width > 0, b.height > 0 else { return }
-        // عداد السرعة أعلى يمين الخريطة فوق أزرار الموقع والتقريب مباشرة، والإحداثيات أسفلها في المنتصف
-        let usableH = b.height - inset.top - inset.bottom
-        let g = max(96, min(150, usableH * 0.36))
-        speedHost?.view.frame = CGRect(x: b.width - inset.right - 6 - g, y: inset.top + 4, width: g, height: g)
+        // أزرار الخريطة (موقعي، تقريب، تبعيد، تحريك) في الزاوية السفلية بجهة النهاية حسب Apple.
+        // العداد صغير بحجم الزر تقريبًا، فوق عمود الأزرار مباشرة، ولا يرتفع فوق شريط التنقل.
+        speedHost?.view.frame = Self.gaugeFrame(in: b, inset: inset)
         let w = min(220, b.width - inset.left - inset.right - 8)
         coordsHost?.view.frame = CGRect(x: inset.left + (b.width - inset.left - inset.right - w) / 2,
                                         y: b.height - inset.bottom - 2 - 30, width: w, height: 30)
@@ -383,19 +399,45 @@ final class CarPlayMapViewController: UIViewController {
         scheduleDataRefresh(force: true)
     }
 
+    /// تغيّر المستخدم التقريب بالأزرار أثناء الملاحة: يتوقف التقريب التلقائي حتى «إعادة التوسيط».
+    private var manualZoom = false
+
+    /// مسافة الكاميرا أثناء الملاحة: تقريب تلقائي حسب السرعة والمنعطف القادم (مثل الجوال).
+    private func autoDistance(for loc: CLLocation) -> CLLocationDistance? {
+        let snap = env.navigation.snapshot
+        guard snap.isNavigating, !manualZoom else { return nil }
+        let toTurn = snap.currentRoadStep.map { GeoMath.distance(loc.coordinate, $0.endCoordinate) }
+        // شاشة السيارة أصغر وأعرض من الجوال: مسافة أكبر قليلًا ليظهر الطريق أمامك
+        return DrivingZoom.distance(speedKmh: loc.speed >= 0 ? loc.speed * 3.6 : nil, toNextTurn: toTurn) * 1.25
+    }
+
     private func locationChanged(_ loc: CLLocation) {
         guard isFollowing else { return }
         // شاشة العدادات: الاتجاه للأعلى دائمًا (إرشادات Apple)
         let northUp = role == .cluster ? false : CarPlaySettings.northUp
         if let m = mapKitView {
             let heading: CLLocationDirection = northUp ? 0 : ((loc.course >= 0 && loc.speed > 3) ? loc.course : m.camera.heading)
-            let camera = MKMapCamera(lookingAtCenter: loc.coordinate,
-                                     fromDistance: m.camera.centerCoordinateDistance > 0 ? m.camera.centerCoordinateDistance : zoomMeters * 2,
-                                     pitch: 0, heading: heading)
-            m.setCamera(camera, animated: true)
+            let current = m.camera.centerCoordinateDistance > 0 ? m.camera.centerCoordinateDistance : zoomMeters
+            let distance = autoDistance(for: loc) ?? current
+            // السيارة في الجزء السفلي والطريق أمامها: نزيح المركز للأمام باتجاه السير (لا في وضع الشمال للأعلى)
+            let center = northUp ? loc.coordinate : GeoMath.destination(from: loc.coordinate, distance: distance * 0.22, bearing: heading)
+            let camera = MKMapCamera(lookingAtCenter: center, fromDistance: distance, pitch: 0, heading: heading)
+            // حركة متصلة بين القراءات (كل ثانية) بدل القفز
+            UIView.animate(withDuration: 0.95, delay: 0, options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]) {
+                m.camera = camera
+            }
         } else if let m = libreView {
             let mode: MLNUserTrackingMode = northUp ? .follow : .followWithCourse
             if m.userTrackingMode != mode { m.setUserTrackingMode(mode, animated: true, completionHandler: nil) }
+            // السيارة أسفل الشاشة في وضع اتجاه السير
+            let top: CGFloat = northUp ? 0 : m.bounds.height * 0.40
+            if abs(m.contentInset.top - top) > 1 {
+                m.setContentInset(UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0), animated: true, completionHandler: nil)
+            }
+            if let d = autoDistance(for: loc) {
+                let z = DrivingZoom.zoomLevel(forDistance: d)
+                if abs(m.zoomLevel - z) > 0.3 { m.setZoomLevel(z, animated: true) }
+            }
         }
     }
 
@@ -424,8 +466,11 @@ final class CarPlayMapViewController: UIViewController {
         guard force || set != lastOverlays else { return }
         lastOverlays = set
         if let m = mapKitView { MapKitOverlayRenderer.apply(set, to: m) }
-        if let m = libreView { MapLibreOverlayRenderer.apply(set, to: m) }
+        if let m = libreView { MapLibreOverlayRenderer.apply(set, to: m, previous: force ? nil : previousOverlays) }
+        previousOverlays = set
     }
+
+    private var previousOverlays: MapOverlaySet?
 
     /// المنطقة الظاهرة حاليًا على شاشة السيارة.
     var visibleRegion: MKCoordinateRegion? {
@@ -596,6 +641,7 @@ final class CarPlayMapViewController: UIViewController {
     // MARK: - أوامر من قوالب CarPlay
 
     func zoom(in zoomIn: Bool) {
+        if env.navigation.snapshot.isNavigating { manualZoom = true }
         if let m = mapKitView {
             let cam = m.camera.copy() as! MKMapCamera
             cam.centerCoordinateDistance = min(max(cam.centerCoordinateDistance * (zoomIn ? 0.5 : 2.0), 200), 20_000_000)
@@ -607,6 +653,7 @@ final class CarPlayMapViewController: UIViewController {
 
     func recenter() {
         isFollowing = true
+        manualZoom = false
         if let m = libreView {
             m.setUserTrackingMode(CarPlaySettings.northUp ? .follow : .followWithCourse, animated: true, completionHandler: nil)
         }

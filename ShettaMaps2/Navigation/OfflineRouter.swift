@@ -299,7 +299,10 @@ enum OfflineRouter {
 
     /// اسم الطريق في التعليمات: العربي فقط (بعض الطرق في المصدر باسم إنجليزي فقط فلا نخلط اللغتين).
     private static func roadName(_ l: Leg) -> String {
-        l.name.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) } || l.name.allSatisfy({ $0.isNumber || $0 == " " }) ? l.name : ""
+        let named = l.name.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) } || l.name.allSatisfy({ $0.isNumber || $0 == " " }) ? l.name : ""
+        // الردمية بلا اسم تُذكر باسم نوعها حتى يعرف السائق أنه سيدخل طريقًا ترابيًا
+        if named.isEmpty, l.roadClass == RouteGraph.trackClass { return "الردمية" }
+        return named
     }
 
     private static func maneuver(from a: Leg, to b: Leg) -> String {

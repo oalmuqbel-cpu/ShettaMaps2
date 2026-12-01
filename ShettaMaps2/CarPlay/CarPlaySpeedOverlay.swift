@@ -50,7 +50,8 @@ struct SpeedGauge: View {
     var body: some View {
         GeometryReader { geo in
             let d = min(geo.size.width, geo.size.height)
-            let line = d * 0.075
+            let compact = d < 90
+            let line = d * (compact ? 0.085 : 0.075)
             ZStack {
                 Circle().fill(Color.black.opacity(0.72))
                 Circle().stroke(over ? Color.red : Color.white.opacity(0.25), lineWidth: over ? d * 0.02 : 1)
@@ -61,24 +62,32 @@ struct SpeedGauge: View {
                 arc(fraction).stroke(accent, style: StrokeStyle(lineWidth: line, lineCap: .round))
                     .padding(line)
                     .animation(.easeOut(duration: 0.6), value: fraction)
-                ticks(d: d, line: line)
+                if !compact { ticks(d: d, line: line) }
                 if let limit {
                     limitMarker(Double(limit), d: d, line: line)
                 }
                 VStack(spacing: d * 0.005) {
                     Text(verbatim: speedText)
-                        .font(.system(size: d * 0.3, weight: .heavy, design: .rounded))
+                        .font(.system(size: d * (compact ? 0.40 : 0.3), weight: .heavy, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(over ? Color.red : Color.white)
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
-                        .frame(maxWidth: d * 0.56)
-                    Text("كم/س").font(.system(size: d * 0.09, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.75))
+                        .frame(maxWidth: d * 0.62)
+                    if !compact {
+                        Text("كم/س").font(.system(size: d * 0.09, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.75))
+                    }
                 }
-                .offset(y: -d * 0.07)
-                limitBadge(d: d)
-                    .offset(y: d * 0.32)
+                .offset(y: compact ? 0 : -d * 0.07)
+                if compact {
+                    // في المقاس الصغير: لوحة الحد ملاصقة لأعلى العداد من جهة البداية (مثل Waze)
+                    limitBadge(d: d * 1.7)
+                        .offset(x: -d * 0.42, y: -d * 0.36)
+                } else {
+                    limitBadge(d: d)
+                        .offset(y: d * 0.32)
+                }
             }
             .frame(width: d, height: d)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

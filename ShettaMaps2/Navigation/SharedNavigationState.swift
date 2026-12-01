@@ -28,6 +28,12 @@ struct NavigationSnapshot: Equatable {
         guard let r = roadRoute, roadStepIndex < r.steps.count else { return nil }
         return r.steps[roadStepIndex]
     }
+
+    /// تجاوز نهاية الطريق المعروف إلى وجهة في البر (الإرشاد بعدها بخط مستقيم).
+    var isPastRoadEnd: Bool {
+        guard isNavigating, status != .arrived, let r = roadRoute, r.offRoadTail > 0 else { return false }
+        return roadStepIndex >= r.steps.count
+    }
 }
 
 /// معاينة الطرق قبل الانطلاق (مثل Google Maps): الطرق البديلة واختيار أحدها أو الخط المباشر.

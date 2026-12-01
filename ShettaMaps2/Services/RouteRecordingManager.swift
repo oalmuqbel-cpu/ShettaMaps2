@@ -26,6 +26,8 @@ final class RouteRecordingManager: ObservableObject {
     /// المقاطع الحالية للعرض على الخريطة (الآيفون وCarPlay).
     @Published private(set) var liveSegments: [[CLLocationCoordinate2D]] = []
     @Published private(set) var recoveredNotice: String?
+    /// تسجيل انقطع (أغلق النظام التطبيق مثلًا أثناء الوقوف): يُعرض على المستخدم «تكمل على مسارك؟».
+    @Published private(set) var resumeOffer: RecordedTrack?
     @Published private(set) var lastRejection: TrackAccumulator.Rejection?
     /// إيقاف تلقائي بسبب الوقوف؛ يُستأنف التسجيل تلقائيًا عند الحركة.
     @Published private(set) var isAutoPaused = false
@@ -89,6 +91,47 @@ final class RouteRecordingManager: ObservableObject {
         startTimer()
         if let loc = location.location { ingest(loc) }
         return track
+    }
+
+    /// يكمل التسجيل على مسار سابق: النقاط الجديدة تُضاف للمسار نفسه كمقطع جديد (بلا خط وهمي من آخر نقطة إلى موقعك).
+    @discardableResult
+    func continueRecording(_ track: RecordedTrack) -> Bool {
+        guard state == .idle else { return false }
+        resumeOffer = nil
+        track.isComplete = false
+        track.endedAt = nil
+        try? context.save()
+        currentTrack = track
+        accumulator = TrackAccumulator(existing: track.points)
+        accumulator.markPaused()
+        startedAt = Date().addingTimeInterval(-track.elapsedSeconds)
+        pausedTotal = 0
+        pausedAt = nil
+        resetPublished()
+        distance = accumulator.distance
+        movingSeconds = accumulator.movingSeconds
+        maxSpeed = accumulator.maxSpeed
+        liveSegments = accumulator.segments
+        state = .recording
+        anchor = location.location
+        lastMoveTime = Date()
+        isAutoPaused = false
+        location.requestAlwaysIfNeeded()
+        location.requestFullAccuracyIfNeeded()
+        location.beginBackgroundUpdates(reason: Self.backgroundReason)
+        subscribe()
+        startTimer()
+        if let loc = location.location { ingest(loc) }
+        return true
+    }
+
+    /// يرفض عرض التكملة: يُغلق المسار المنقطع ويُحفظ كما هو.
+    func declineResume() {
+        guard let t = resumeOffer else { return }
+        t.isComplete = true
+        t.endedAt = t.points.last?.time ?? Date()
+        try? context.save()
+        resumeOffer = nil
     }
 
     func pause() {
@@ -234,23 +277,21 @@ final class RouteRecordingManager: ObservableObject {
         location.endBackgroundUpdates(reason: Self.backgroundReason)
     }
 
-    /// يُغلق أي مسار بقي غير مكتمل بسبب إنهاء التطبيق، ويحتفظ بنقاطه.
+    /// مسار بقي غير مكتمل لأن النظام أغلق التطبيق أثناء التسجيل: أحدثه يُعرض للتكملة، والأقدم يُحفظ كما هو.
     func recoverUnfinishedTrackIfNeeded() {
         let descriptor = FetchDescriptor<RecordedTrack>(predicate: #Predicate { $0.isComplete == false })
         guard let unfinished = try? context.fetch(descriptor), !unfinished.isEmpty else { return }
-        var recovered = 0
-        for track in unfinished {
-            if track.pointCount >= 2 {
-                track.isComplete = true
-                track.endedAt = track.points.last?.time ?? Date()
-                recovered += 1
-            } else {
-                context.delete(track)
-            }
+        let usable = unfinished.filter { $0.pointCount >= 2 }
+        for track in unfinished where track.pointCount < 2 { context.delete(track) }
+        let newest = usable.max { ($0.points.last?.time ?? $0.startedAt) < ($1.points.last?.time ?? $1.startedAt) }
+        for track in usable where track !== newest {
+            track.isComplete = true
+            track.endedAt = track.points.last?.time ?? Date()
         }
         try? context.save()
-        if recovered > 0 {
-            recoveredNotice = "تمت استعادة \(recovered) مسار لم يكتمل حفظه بسبب إغلاق التطبيق."
+        if let newest { resumeOffer = newest }
+        if usable.count > 1 {
+            recoveredNotice = "تم حفظ \(usable.count - 1) مسار سابق لم يكتمل بسبب إغلاق التطبيق."
         }
     }
 }

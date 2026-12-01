@@ -50,6 +50,12 @@ final class RouteGraphStore: NSObject, ObservableObject {
     }
     var hasAny: Bool { installed.keys.contains { isInstalled($0) } }
 
+    /// نسخة أحدث من الملف المنزّل متاحة (مثل إضافة الردميات للشبكة).
+    func hasUpdate(_ id: String) -> Bool {
+        guard isInstalled(id), let have = installed[id], let m = manifest else { return false }
+        return (m.regions.first { $0.id == id }?.version ?? m.version) > have
+    }
+
     func loadManifest() async {
         var req = URLRequest(url: URL(string: Self.base + "roads-manifest.json")!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         req.setValue("Samt/1.0", forHTTPHeaderField: "User-Agent")

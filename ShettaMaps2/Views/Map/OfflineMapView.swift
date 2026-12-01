@@ -16,6 +16,9 @@ struct OfflineMapView: UIViewRepresentable {
     var reserves: [Reserve] = []
     var markerStyle: UserMarkerStyle = .dot
     var markerColor: UserMarkerColor = .white
+    /// أثناء القيادة: السيارة أسفل الشاشة وتقريب تلقائي حسب السرعة والمنعطف القادم.
+    var driving = false
+    var autoDistance: Double?
 
     func makeCoordinator() -> Coordinator {
         let c = Coordinator(mapManager: mapManager)
@@ -50,9 +53,20 @@ struct OfflineMapView: UIViewRepresentable {
             c.currentStyle = styleURL
             map.styleURL = styleURL
         }
-        if c.lastOverlays != overlays {
-            c.lastOverlays = overlays
-            MapLibreOverlayRenderer.apply(overlays, to: map)
+        // أسماء الأماكن في طبقة يرسمها محرك الخريطة، وبقية العلامات والخطوط كعناصر فوقها
+        var marks = overlays
+        marks.pins.removeAll { $0.kind == .landmark }
+        if c.lastOverlays != marks {
+            let previous = c.lastOverlays
+            c.lastOverlays = marks
+            MapLibreOverlayRenderer.apply(marks, to: map, previous: previous)
+        }
+        let labels = overlays.pins.filter { $0.kind == .landmark }
+        let labelsKey = labels.map(\.id).joined(separator: ",")
+        if c.lastLabelsKey != labelsKey {
+            c.lastLabelsKey = labelsKey
+            c.labelPins = labels
+            PlaceLabelStyle.apply(labels, on: map)
         }
         let markerKey = "\(markerStyle.rawValue)-\(markerColor.rawValue)"
         if c.markerKey != markerKey {
@@ -96,6 +110,9 @@ struct OfflineMapView: UIViewRepresentable {
             c.pendingDirt = dirtRoads
             c.applyDirt(on: map)
         }
+        c.autoDistance = autoDistance
+        c.driving = driving
+        c.updateDrivingCamera(on: map)
         if c.lastCommandID != mapManager.commandID, let cmd = mapManager.command {
             c.lastCommandID = mapManager.commandID
             c.perform(cmd, on: map)
@@ -120,6 +137,25 @@ struct OfflineMapView: UIViewRepresentable {
         var lastRainShapesKey = ""
         var pendingReserves: [Reserve] = []
         var lastReservesKey = ""
+        var lastLabelsKey = ""
+        var driving = false
+        var autoDistance: Double?
+        var manualZoom = false
+        private var insetTop: CGFloat = -1
+
+        /// في وضع القيادة: مساحة علوية تدفع موقعك لأسفل الشاشة، وتقريب تلقائي (ما لم يغيّره المستخدم بالأزرار).
+        func updateDrivingCamera(on map: MLNMapView) {
+            let course = driving && map.userTrackingMode == .followWithCourse
+            let top: CGFloat = course ? map.bounds.height * 0.42 : 0
+            if abs(top - insetTop) > 1 {
+                insetTop = top
+                map.setContentInset(UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0), animated: true, completionHandler: nil)
+            }
+            guard course, !manualZoom, let d = autoDistance else { return }
+            let z = DrivingZoom.zoomLevel(forDistance: d)
+            if abs(map.zoomLevel - z) > 0.3 { map.setZoomLevel(z, animated: true) }
+        }
+        var labelPins: [MapOverlaySet.Pin] = []
         var markerKey = ""
         var markerStyle: UserMarkerStyle = .dot
         var markerColor: UserMarkerColor = .white
@@ -144,14 +180,20 @@ struct OfflineMapView: UIViewRepresentable {
                 applyRain(pendingRain.0, hour: pendingRain.1, on: mapView)
                 MapLibreDataLayers.rainShapes(pendingRainShapes, on: mapView)
                 MapLibreDataLayers.reserves(pendingReserves, on: mapView)
+                SandPattern.apply(on: mapView)
+                PlaceLabelStyle.apply(labelPins, on: mapView)
                 if highlightDirtRoads { MapLibreDataLayers.highlightStyleDirt(on: mapView, visible: true) }
             }
         }
 
         func perform(_ cmd: MapCommand, on map: MLNMapView) {
             switch cmd {
-            case .zoomIn: map.setZoomLevel(min(map.zoomLevel + 1, map.maximumZoomLevel), animated: true)
-            case .zoomOut: map.setZoomLevel(max(map.zoomLevel - 1, map.minimumZoomLevel), animated: true)
+            case .zoomIn:
+                if driving { manualZoom = true }
+                map.setZoomLevel(min(map.zoomLevel + 1, map.maximumZoomLevel), animated: true)
+            case .zoomOut:
+                if driving { manualZoom = true }
+                map.setZoomLevel(max(map.zoomLevel - 1, map.minimumZoomLevel), animated: true)
             case .resetNorth:
                 // من وضع «الخريطة باتجاهي» نرجع للتتبع العادي والشمال للأعلى
                 if map.userTrackingMode == .followWithHeading || map.userTrackingMode == .followWithCourse {
@@ -167,8 +209,10 @@ struct OfflineMapView: UIViewRepresentable {
                 map.setUserTrackingMode(.followWithHeading, animated: true, completionHandler: nil)
             case .followCourse:
                 // قريب من السيارة مثل تطبيقات الملاحة مهما كان التقريب السابق، مع ميلان خفيف
-                map.setZoomLevel(16.5, animated: false)
+                manualZoom = false
+                map.setZoomLevel(DrivingZoom.zoomLevel(forDistance: autoDistance ?? 700), animated: false)
                 map.setUserTrackingMode(.followWithCourse, animated: true, completionHandler: nil)
+                updateDrivingCamera(on: map)
                 let cam = map.camera
                 cam.pitch = 45
                 map.setCamera(cam, withDuration: 0.6, animationTimingFunction: nil)
@@ -195,7 +239,15 @@ struct OfflineMapView: UIViewRepresentable {
         }
 
         @objc func handleTap(_ g: UITapGestureRecognizer) {
-            guard mapManager.isPickingPoint, let map = mapView else { return }
+            guard let map = mapView else { return }
+            if !mapManager.isPickingPoint {
+                // الضغط على اسم مكان في طبقة الأسماء يفتح بطاقته
+                if let id = PlaceLabelStyle.pinID(at: g.location(in: map), on: map),
+                   let pin = labelPins.first(where: { $0.id == id }) {
+                    mapManager.selectedPin = pin
+                }
+                return
+            }
             let coord = map.convert(g.location(in: map), toCoordinateFrom: map)
             mapManager.pickedCoordinate = coord
             mapManager.isPickingPoint = false

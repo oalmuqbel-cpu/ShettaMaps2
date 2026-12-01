@@ -139,6 +139,7 @@ struct TrackRow: View {
 struct TrackDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var recorder: RouteRecordingManager
     @EnvironmentObject private var navigation: SharedNavigationState
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var mapManager: MapManager
@@ -237,6 +238,12 @@ struct TrackDetailView: View {
                             navigation.start(plan); router.showOnMap()
                         }
                     } label: { Label("ارجع من نفس الطريق", systemImage: "arrow.uturn.backward") }
+                }
+                if !recorder.isActive {
+                    // تكملة التسجيل على المسار نفسه (بعد انقطاع أو إنهاء بالخطأ)
+                    Button {
+                        if recorder.continueRecording(track) { router.showOnMap() }
+                    } label: { Label("تكملة التسجيل على هذا المسار", systemImage: "record.circle") }
                 }
                 Button { exportGPX() } label: { Label("تصدير GPX", systemImage: "square.and.arrow.up") }
                 if let pid = track.publicID {

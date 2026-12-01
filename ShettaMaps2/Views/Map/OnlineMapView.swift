@@ -18,6 +18,8 @@ struct OnlineMapView: View {
     var markerColor: UserMarkerColor = .white
     /// القيادة على طريق: تتبع قريب بمنظور مائل والسيارة أسفل الشاشة.
     var driving: Bool = false
+    /// مسافة الكاميرا المقترحة أثناء القيادة (تقريب تلقائي حسب السرعة والمنعطف القادم).
+    var autoDistance: Double?
 
     @State private var position: MapCameraPosition = .userLocation(fallback: .region(
         MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 24.7136, longitude: 46.6753),
@@ -81,7 +83,13 @@ struct OnlineMapView: View {
                     lineContent(line)
                 }
                 ForEach(overlays.pins, id: \.id) { pin in
-                    if pin.kind.isSmall {
+                    if pin.kind == .landmark, PlaceLabelStyle.isNatural(PlaceLabelStyle.kind(forSymbol: pin.symbol)) {
+                        // أسماء البر (جبل، وادي، شعيب، فيضة، نفود) نصًا على الخريطة بلا دبوس، مثل الخرائط الطبوغرافية
+                        Annotation("", coordinate: pin.coordinate, anchor: .center) {
+                            PlaceNameLabel(title: pin.title, kind: PlaceLabelStyle.kind(forSymbol: pin.symbol))
+                        }
+                        .tag(pin.id)
+                    } else if pin.kind.isSmall {
                         Annotation("", coordinate: pin.coordinate, anchor: .center) {
                             SmallPinView(kind: pin.kind)
                         }
@@ -189,8 +197,9 @@ struct OnlineMapView: View {
             withAnimation { position = .camera(MapCamera(centerCoordinate: center, distance: distance, heading: 0, pitch: camera?.pitch ?? 0)) }
             mapManager.cameraHeading = 0
         case .followCourse:
-            // وضع القيادة: قريب من السيارة مهما كان التقريب السابق
-            followDistance = Self.drivingDistance
+            // وضع القيادة: قريب من السيارة مهما كان التقريب السابق، ويعود التقريب التلقائي
+            manualZoom = false
+            followDistance = autoDistance ?? Self.drivingDistance
             follow(duration: 0.6)
         case .followHeading, .centerOnUser:
             // إذا كانت الخريطة بعيدة جدًا (مستوى الدولة) نقرّب على موقعك
@@ -219,6 +228,9 @@ struct OnlineMapView: View {
     }
 
     static let drivingDistance: Double = 700
+    /// إزاحة المركز للأمام بنسبة من مسافة الكاميرا (مع ميلان ٤٥° تضع السيارة فوق شريط الرحلة مباشرة).
+    static let drivingLead: Double = 0.19
+    @State private var manualZoom = false
     @State private var followDistance: Double?
     @State private var lastFollow: (coordinate: CLLocationCoordinate2D, heading: Double)?
 
@@ -230,6 +242,11 @@ struct OnlineMapView: View {
             return
         }
         let heading = mapManager.headingUp ? (userHeading ?? camera?.heading ?? 0) : 0
+        // التقريب التلقائي في القيادة ما لم يغيّره المستخدم بالأزرار (يُتجاهل التغيير الصغير لتجنب الاهتزاز)
+        if driving && mapManager.headingUp && !manualZoom, let auto = autoDistance {
+            let current = followDistance ?? auto
+            if abs(auto - current) / current > 0.15 { followDistance = auto }
+        }
         // لا نحرك الكاميرا لتذبذب GPS أو البوصلة وأنت واقف: الحركة المستمرة تمنع الضغط على الأماكن في الخريطة
         if onlyIfMoved, let last = lastFollow {
             let moved = GeoMath.distance(last.coordinate, c)
@@ -238,10 +255,10 @@ struct OnlineMapView: View {
         }
         lastFollow = (c, heading)
         var distance = followDistance ?? camera?.distance ?? 3000
-        if driving && mapManager.headingUp { distance = min(distance, 1_500) }
+        if driving && mapManager.headingUp && autoDistance == nil { distance = min(distance, 1_500) }
         let pitch: Double = mapManager.is3D ? 60 : (driving && mapManager.headingUp ? 45 : 0)
-        // في القيادة نزيح المركز للأمام فتظهر السيارة في الثلث السفلي
-        let center = driving && mapManager.headingUp ? GeoMath.destination(from: c, distance: distance * 0.12, bearing: heading) : c
+        // في القيادة نزيح المركز للأمام فتكون السيارة أسفل الشاشة ويظهر الطريق أمامها
+        let center = driving && mapManager.headingUp ? GeoMath.destination(from: c, distance: distance * Self.drivingLead, bearing: heading) : c
         withAnimation(.linear(duration: duration)) {
             position = .camera(MapCamera(centerCoordinate: center, distance: distance, heading: heading, pitch: pitch))
         }
@@ -251,6 +268,7 @@ struct OnlineMapView: View {
         guard let cam = camera else { return }
         let d = min(max(cam.distance * factor, 150), 20_000_000)
         followDistance = d
+        if driving { manualZoom = true }
         if mapManager.followsUser { follow(duration: 0.3); return }
         withAnimation {
             position = .camera(MapCamera(centerCoordinate: cam.centerCoordinate, distance: d, heading: cam.heading, pitch: cam.pitch))
@@ -265,6 +283,23 @@ enum DirtRoadStyle {
     static let confirmed = Color(uiColor: confirmedUI)
     static let detected = Color(uiColor: detectedUI)
     static let labelBackground = Color(red: 0.42, green: 0.24, blue: 0.08)
+}
+
+/// اسم مكان طبيعي على الخريطة: نص ملون حسب النوع مع إطار أبيض ليُقرأ فوق أي خلفية.
+struct PlaceNameLabel: View {
+    let title: String
+    let kind: PlaceKind?
+    var body: some View {
+        Text(title)
+            .font(.system(size: kind == .nafud || kind == .mountain ? 13 : 12, weight: .bold))
+            .foregroundStyle(PlaceLabelStyle.color(kind))
+            .lineLimit(1)
+            .shadow(color: .white, radius: 0.8)
+            .shadow(color: .white, radius: 0.8)
+            .shadow(color: .white.opacity(0.9), radius: 2)
+            .padding(4)
+            .contentShape(Rectangle())
+    }
 }
 
 /// علامة صغيرة لوقفات الرحلة.

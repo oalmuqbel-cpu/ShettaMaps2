@@ -49,6 +49,30 @@ enum GuideScreens {
         case "filter":
             UserDefaults.standard.set("rawdah,valley", forKey: SettingsKeys.landmarkKinds)
             mapManager.send(.focus(here, spanMeters: 160_000))
+        case "resume":
+            // تسجيل انقطع (كأن النظام أغلق التطبيق): يظهر سؤال «تكمل على مسارك؟»
+            let ctx = env.container.mainContext
+            let t = RecordedTrack(name: "طلعة الثمامة")
+            t.points = demoTrackPoints(around: here, bearing: 40, legs: 1)
+            t.distanceMeters = 5200
+            ctx.insert(t)
+            try? ctx.save()
+            mapManager.send(.focus(here, spanMeters: 12_000))
+            env.recorder.recoverUnfinishedTrackIfNeeded()
+        case "names":
+            // أسماء البر نصًا على الخريطة (جبال طويق والأودية والشعبان غرب الرياض)
+            mapManager.send(.focus(.init(latitude: 24.80, longitude: 46.35), spanMeters: 45_000))
+        case "sand":
+            // نقشة الرمل وأسماء النفود على الخريطة المنزلة (الدهناء والثمامة)
+            let rp = RegionPackService.shared
+            await rp.loadManifest()
+            if let p = rp.manifest?.regions.first(where: { $0.id == "central" }) {
+                if !rp.isInstalled(p) { rp.download(p) }
+                for _ in 0..<160 where !rp.isInstalled(p) { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+                if let t = OfflineMapManager.shared.regionTileset(id: p.id) { OfflineMapManager.shared.selectedTilesetID = t.id }
+            }
+            mapManager.layer = .offline
+            mapManager.send(.focus(.init(latitude: 25.25, longitude: 47.10), spanMeters: 60_000))
         case "pick":
             mapManager.send(.focus(here, spanMeters: 20_000))
             try? await Task.sleep(nanoseconds: 1_500_000_000)

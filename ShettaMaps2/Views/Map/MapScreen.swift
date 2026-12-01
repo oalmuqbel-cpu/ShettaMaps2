@@ -140,7 +140,8 @@ struct MapScreen: View {
         guard showLandmarks, let b = mapManager.visibleBounds, let r = mapManager.visibleRegion else { return [] }
         let key = "\(regionKey)|\(landmarkKindsRaw)|\(waterSubsRaw)|\(nameFilter)|\(search.indexRevision)"
         return memo.get("landmarks", key) {
-            Self.declutter(computeLandmarkPins(b: b, r: r, kinds: kinds, subs: subs, filtered: filtered), region: r)
+            // الأسماء نص أعرض من الدبوس: خانات أقل في العرض حتى لا تتداخل
+            Self.declutter(computeLandmarkPins(b: b, r: r, kinds: kinds, subs: subs, filtered: filtered), region: r, columns: 6)
         }
     }
 
@@ -159,8 +160,19 @@ struct MapScreen: View {
         return out
     }
 
+    /// أسماء صالحة فقط (بلا معرّفات خام)، مرتبة حسب الأهمية حتى يبقى الأهم عند التزاحم.
     private func computeLandmarkPins(b: (sw: CLLocationCoordinate2D, ne: CLLocationCoordinate2D), r: MKCoordinateRegion,
                                      kinds: Set<PlaceKind>, subs: Set<WaterSub>, filtered: Bool) -> [MapOverlaySet.Pin] {
+        rawLandmarkPins(b: b, r: r, kinds: kinds, subs: subs, filtered: filtered)
+            .filter { PlaceLabelStyle.isCleanName($0.title) }
+            .enumerated()
+            .sorted { (PlaceLabelStyle.rank(PlaceLabelStyle.kind(forSymbol: $0.element.symbol)), $0.offset)
+                    < (PlaceLabelStyle.rank(PlaceLabelStyle.kind(forSymbol: $1.element.symbol)), $1.offset) }
+            .map(\.element)
+    }
+
+    private func rawLandmarkPins(b: (sw: CLLocationCoordinate2D, ne: CLLocationCoordinate2D), r: MKCoordinateRegion,
+                                 kinds: Set<PlaceKind>, subs: Set<WaterSub>, filtered: Bool) -> [MapOverlaySet.Pin] {
         // النفود والعروق مناطق واسعة: أسماؤها تظهر من مسافة أبعد من بقية الأماكن
         if r.span.latitudeDelta >= (filtered ? 8 : 3) {
             guard r.span.latitudeDelta < 12, kinds.isEmpty || kinds.contains(.nafud) else { return [] }
@@ -276,6 +288,17 @@ struct MapScreen: View {
             VStack(spacing: DS.s) {
                 if onRoad && navigation.preview == nil {
                     ManeuverBanner()
+                    if navigation.snapshot.isPastRoadEnd && !recorder.isActive {
+                        // بعد نهاية الطريق المعروف: تسجيل المسار ليصير طريقًا معروفًا لغيرك
+                        Button { if location.isAuthorized { recorder.start(trip: trips.activeTrip) } } label: {
+                            Label("سجّل مسارك ليستفيد غيرك", systemImage: "record.circle")
+                                .font(.subheadline.weight(.bold))
+                                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                                .background(RoundedRectangle(cornerRadius: DS.cardRadius).fill(Color.red.opacity(0.9)))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 } else if !onRoad {
                     StatusHUD()
                 }
@@ -500,6 +523,15 @@ struct MapScreen: View {
             }
             Button("إلغاء", role: .cancel) {}
         }
+        .alert("تكمل على مسارك؟", isPresented: Binding(get: { recorder.resumeOffer != nil && !recorder.isActive },
+                                                        set: { if !$0, recorder.resumeOffer != nil { recorder.declineResume() } })) {
+            Button("تكملة التسجيل") { if let t = recorder.resumeOffer { recorder.continueRecording(t) } }
+            Button("إنهاء وحفظ المسار", role: .cancel) { recorder.declineResume() }
+        } message: {
+            if let t = recorder.resumeOffer {
+                Text("توقف تسجيل «\(t.name)» (\(Fmt.navDistance(t.distanceMeters))) لأن النظام أغلق التطبيق. يمكنك إكماله على المسار نفسه من موقعك الحالي.")
+            }
+        }
         .confirmationDialog("إنهاء التسجيل؟", isPresented: $showStopRecordingConfirm, titleVisibility: .visible) {
             Button("إنهاء وحفظ المسار") { recorder.finish() }
             Button("حذف التسجيل", role: .destructive) { recorder.discard() }
@@ -516,20 +548,22 @@ struct MapScreen: View {
             OfflineMapView(styleURL: URL(string: OfflineMapManager.defaultStyleURL), overlays: overlays, mapManager: mapManager,
                            highlightDirtRoads: true, dirtRoads: dirtRoads, coverageCells: coverageCells,
                            rainCells: shownRainCells, rainHour: shownRainHour, rainShapes: shownRainShapes, reserves: shownReserves,
-                           markerStyle: markerStyle, markerColor: markerColor)
+                           markerStyle: markerStyle, markerColor: markerColor,
+                           driving: navigation.snapshot.isNavigating, autoDistance: drivingDistance)
                 .overlay(nightDim)
         } else if mapManager.layer == .offline {
             OfflineMapView(styleURL: offlineMaps.activeStyleURL, overlays: overlays, mapManager: mapManager, highlightDirtRoads: true,
                            dirtRoads: dirtRoads, coverageCells: coverageCells,
                            rainCells: shownRainCells, rainHour: shownRainHour, rainShapes: shownRainShapes, reserves: shownReserves,
-                           markerStyle: markerStyle, markerColor: markerColor)
+                           markerStyle: markerStyle, markerColor: markerColor,
+                           driving: navigation.snapshot.isNavigating, autoDistance: drivingDistance)
                 .overlay(nightDim)
         } else {
             OnlineMapView(overlays: overlays, mapManager: mapManager, dirtRoads: dirtRoads, dirtLabels: dirtLabels,
                           coverageCells: coverageCells, rainCells: shownRainCells, rainHour: shownRainHour, rainShapes: shownRainShapes, reserves: shownReserves,
                           userCoordinate: location.location?.coordinate, userHeading: userHeading,
                           markerStyle: markerStyle, markerColor: markerColor,
-                          driving: navigation.snapshot.isNavigating)
+                          driving: navigation.snapshot.isNavigating, autoDistance: drivingDistance)
         }
     }
 
@@ -560,6 +594,16 @@ struct MapScreen: View {
             ])
         }
         .padding(.bottom, DS.s)
+    }
+
+    /// مسافة الكاميرا المقترحة أثناء القيادة حسب السرعة والمنعطف القادم.
+    private var drivingDistance: Double? {
+        guard navigation.snapshot.isNavigating else { return nil }
+        let kmh = location.location.flatMap { $0.speed >= 0 ? $0.speed * 3.6 : nil }
+        let toTurn: Double? = navigation.snapshot.currentRoadStep.flatMap { st in
+            location.location.map { GeoMath.distance($0.coordinate, st.endCoordinate) }
+        }
+        return DrivingZoom.distance(speedKmh: kmh, toNextTurn: toTurn)
     }
 
     private var locateIcon: String {

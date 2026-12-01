@@ -43,7 +43,7 @@ struct RoutePreviewPanel: View {
                 }
                 if let r = preview.selectedRoute, r.offRoadTail > 0 {
                     // الوجهة في البر: الطريق لا يصلها
-                    Label("لا يصل طريق إلى الوجهة: تكمل آخر \(Fmt.navDistance(r.offRoadTail)) بخط مستقيم (المنقط على الخريطة).",
+                    Label("لا تتوفر بيانات طريق لآخر \(Fmt.navDistance(r.offRoadTail)): يدلك المسار حتى نهاية الطريق المعروف، ثم تكمل بخط مستقيم (المنقط). سجّل مسارك هناك ليستفيد غيرك.",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.caption.weight(.semibold)).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)

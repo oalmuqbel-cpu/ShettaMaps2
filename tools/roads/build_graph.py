@@ -19,12 +19,15 @@ import osmium
 
 src, regions_path, outdir, version = sys.argv[1:5]
 CLASSES = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
-           "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link", "service"]
+           "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link", "service", "track"]
 CLASS_ID = {c: i for i, c in enumerate(CLASSES)}
 DEFAULT_SPEED = {"motorway": 110, "trunk": 90, "primary": 70, "secondary": 60, "tertiary": 50, "unclassified": 40,
                  "residential": 30, "living_street": 15, "motorway_link": 60, "trunk_link": 50, "primary_link": 45,
-                 "secondary_link": 40, "tertiary_link": 35, "service": 20}
-F_ONEWAY, F_REVERSE_ONEWAY, F_ROUNDABOUT, F_TOLL = 1, 2, 4, 8
+                 "secondary_link": 40, "tertiary_link": 35, "service": 20, "track": 25}
+# الردميات (highway=track) أبطأ حسب درجتها، فيفضّل المسار الأسفلت إن كان أسرع وقتًا
+TRACK_SPEED = {"grade1": 45, "grade2": 35, "grade3": 25, "grade4": 18, "grade5": 12}
+UNPAVED = {"unpaved", "dirt", "sand", "gravel", "ground", "compacted", "earth", "fine_gravel", "pebblestone", "mud"}
+F_ONEWAY, F_REVERSE_ONEWAY, F_ROUNDABOUT, F_TOLL, F_UNPAVED = 1, 2, 4, 8, 16
 
 def parse_speed(v):
     if not v:
@@ -74,6 +77,13 @@ class Ways(osmium.SimpleHandler):
         if t.get("toll") == "yes":
             flags |= F_TOLL
         speed = parse_speed(t.get("maxspeed")) or DEFAULT_SPEED[hw]
+        if hw == "track":
+            speed = TRACK_SPEED.get(t.get("tracktype", ""), DEFAULT_SPEED["track"])
+            if t.get("surface") not in ("asphalt", "paved", "concrete"):
+                flags |= F_UNPAVED
+        elif t.get("surface") in UNPAVED:
+            flags |= F_UNPAVED
+            speed = min(speed, 35)
         name = t.get("name:ar") or t.get("name") or t.get("ref") or ""
         self.ways.append((ids, coords, CLASS_ID[hw], speed, flags, name))
         for k, n in enumerate(ids):

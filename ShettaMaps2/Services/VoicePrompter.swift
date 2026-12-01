@@ -144,4 +144,5 @@ enum VoicePhrases {
     static func ahead(_ m: Double, _ instruction: String) -> String { "بعد \(distance(m))، \(instruction)" }
     static func start(_ name: String, _ m: Double) -> String { "بدأت الملاحة إلى \(name). المسافة \(distance(m))" }
     static func arrived(_ name: String) -> String { "وصلت إلى \(name)" }
+    static let roadEnd = "انتهى الطريق المعروف، ولا تتوفر بيانات بعده. سجّل مسارك ليستفيد غيرك، وأكمل بخط مستقيم إلى الوجهة."
 }

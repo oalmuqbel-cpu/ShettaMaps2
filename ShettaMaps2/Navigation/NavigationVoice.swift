@@ -58,6 +58,11 @@ struct VoiceGuidancePlanner {
                 }
             }
         } else if let p = snap.progress {
+            // بعد نهاية الطريق المعروف إلى وجهة في البر: تنبيه مرة واحدة ثم إرشاد بخط مستقيم
+            if snap.isPastRoadEnd, !spoken.contains("roadend") {
+                spoken.insert("roadend")
+                out.append(VoicePhrases.roadEnd)
+            }
             for t in Self.directThresholds where p.distanceToTarget <= t && p.distanceToTarget > t * 0.5 {
                 let k = "direct|\(p.targetIndex)|\(Int(t))"
                 if !spoken.contains(k) {

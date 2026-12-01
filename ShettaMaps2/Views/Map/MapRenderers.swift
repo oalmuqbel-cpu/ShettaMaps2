@@ -16,19 +16,36 @@ final class TaggedPointAnnotation: MLNPointAnnotation {
 
 /// يرسم MapOverlaySet على MLNMapView ويحدّثه فقط عند التغيّر.
 enum MapLibreOverlayRenderer {
-    @MainActor static func apply(_ set: MapOverlaySet, to mapView: MLNMapView) {
-        if let existing = mapView.annotations, !existing.isEmpty {
-            mapView.removeAnnotations(existing)
+    /// يحدّث ما تغيّر فقط: العلامات التي لم تتغير تبقى، والخطوط تُستبدل عند تغيّرها.
+    /// (حذف كل العناصر وإعادة إضافتها مع كل قراءة موقع كان يسبب تقطعًا عند التقريب والتحريك.)
+    @MainActor static func apply(_ set: MapOverlaySet, to mapView: MLNMapView, previous: MapOverlaySet? = nil) {
+        let existing = mapView.annotations ?? []
+        if previous?.lines != set.lines || previous == nil {
+            let old = existing.filter { $0 is TaggedPolyline }
+            if !old.isEmpty { mapView.removeAnnotations(old) }
+            var lines: [MLNAnnotation] = []
+            for line in set.lines where line.coordinates.count > 1 {
+                let coords = line.coordinates
+                let poly = TaggedPolyline(coordinates: coords, count: UInt(coords.count))
+                poly.kind = line.kind
+                lines.append(poly)
+            }
+            if !lines.isEmpty { mapView.addAnnotations(lines) }
         }
-        var items: [MLNAnnotation] = []
-        for line in set.lines where line.coordinates.count > 1 {
-            let coords = line.coordinates
-            let count = UInt(coords.count)
-            let poly = TaggedPolyline(coordinates: coords, count: count)
-            poly.kind = line.kind
-            items.append(poly)
+        // العلامات: نحذف ما اختفى أو تغيّر ونضيف الجديد فقط
+        let wanted = Dictionary(set.pins.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var kept = Set<String>()
+        var remove: [MLNAnnotation] = []
+        for case let a as TaggedPointAnnotation in existing {
+            if let p = wanted[a.pinID], p.kind == a.kind, p.title == (a.title ?? ""),
+               p.coordinate.latitude == a.coordinate.latitude, p.coordinate.longitude == a.coordinate.longitude, !kept.contains(a.pinID) {
+                kept.insert(a.pinID)
+            } else {
+                remove.append(a)
+            }
         }
-        for pin in set.pins {
+        if !remove.isEmpty { mapView.removeAnnotations(remove) }
+        let add: [MLNAnnotation] = set.pins.filter { !kept.contains($0.id) }.map { pin in
             let a = TaggedPointAnnotation()
             a.coordinate = pin.coordinate
             a.title = pin.title
@@ -36,9 +53,9 @@ enum MapLibreOverlayRenderer {
             a.kind = pin.kind
             a.symbol = pin.symbol
             a.pinID = pin.id
-            items.append(a)
+            return a
         }
-        mapView.addAnnotations(items)
+        if !add.isEmpty { mapView.addAnnotations(add) }
     }
 
     static func strokeColor(for annotation: MLNShape) -> UIColor {

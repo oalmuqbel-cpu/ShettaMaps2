@@ -963,3 +963,53 @@ final class OfflineStyleLabelTests: XCTestCase {
         XCTAssertNil(layers[2]["layout"])
     }
 }
+
+final class PlaceLabelAndZoomTests: XCTestCase {
+    func testRawIDsAreNotShown() {
+        XCTAssertFalse(PlaceLabelStyle.isCleanName("Q11926190"))
+        XCTAssertFalse(PlaceLabelStyle.isCleanName("حريملاء Q11926190"))
+        XCTAssertFalse(PlaceLabelStyle.isCleanName("12345"))
+        XCTAssertFalse(PlaceLabelStyle.isCleanName(" "))
+        XCTAssertTrue(PlaceLabelStyle.isCleanName("شعيب أبا الحيران"))
+        XCTAssertTrue(PlaceLabelStyle.isCleanName("نفود الثويرات"))
+        XCTAssertTrue(PlaceLabelStyle.isCleanName("طريق 505"))
+    }
+
+    func testNaturalKindsAreTextLabelsAndRanked() {
+        XCTAssertTrue(PlaceLabelStyle.isNatural(PlaceLabelStyle.kind(forSymbol: PlaceKind.nafud.icon)))
+        XCTAssertTrue(PlaceLabelStyle.isNatural(.shaib))
+        XCTAssertFalse(PlaceLabelStyle.isNatural(.fuel))
+        XCTAssertLessThan(PlaceLabelStyle.rank(.nafud), PlaceLabelStyle.rank(.shaib))
+        XCTAssertLessThan(PlaceLabelStyle.rank(.mountain), PlaceLabelStyle.rank(.rawdah))
+    }
+
+    func testDrivingZoomFollowsSpeedAndTurns() {
+        let city = DrivingZoom.distance(speedKmh: 40, toNextTurn: 2_000)
+        let highway = DrivingZoom.distance(speedKmh: 120, toNextTurn: 20_000)
+        let nearTurn = DrivingZoom.distance(speedKmh: 120, toNextTurn: 250)
+        XCTAssertLessThan(city, highway)
+        XCTAssertLessThanOrEqual(nearTurn, 450)
+        XCTAssertLessThanOrEqual(highway, 2_300)
+        // ٧٠٠ م تقابل مستوى ١٦٫٥ وكل مضاعفة للمسافة تنقص مستوى واحدًا
+        XCTAssertEqual(DrivingZoom.zoomLevel(forDistance: 700), 16.5, accuracy: 0.001)
+        XCTAssertEqual(DrivingZoom.zoomLevel(forDistance: 1_400), 15.5, accuracy: 0.001)
+    }
+
+    func testPastRoadEndOnlyForOffRoadDestination() {
+        let end = CLLocationCoordinate2D(latitude: 24.71, longitude: 46.61)
+        var route = RoadRoute(coordinates: [CLLocationCoordinate2D(latitude: 24.70, longitude: 46.60), end],
+                              steps: [RoadStep(instruction: "الوصول إلى الوجهة", distance: 1500, endCoordinate: end)],
+                              distance: 1500, expectedTravelTime: 120)
+        var s = NavigationSnapshot()
+        s.status = .active
+        s.plan = NavigationPlan(origin: nil, waypoints: [], destination: Waypoint(name: "نقطة", coordinate: end), mode: .road)
+        s.roadRoute = route
+        s.roadStepIndex = 1
+        XCTAssertFalse(s.isPastRoadEnd, "وجهة على الطريق: لا تنبيه نهاية الطريق")
+        route.offRoadTail = 3000
+        s.roadRoute = route
+        XCTAssertTrue(s.isPastRoadEnd)
+        s.roadStepIndex = 0
+        XCTAssertFalse(s.isPastRoadEnd)
+    }
+}
