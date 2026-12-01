@@ -1013,3 +1013,11 @@ final class PlaceLabelAndZoomTests: XCTestCase {
         XCTAssertFalse(s.isPastRoadEnd)
     }
 }
+
+final class PlaceNameKeyTests: XCTestCase {
+    func testSameNameDifferentSpelling() {
+        XCTAssertEqual(MapScreen.nameKey("وادي لبن"), MapScreen.nameKey("وادي لبن "))
+        XCTAssertEqual(MapScreen.nameKey("روضة أم الخيام"), MapScreen.nameKey("روضه ام الخيام"))
+        XCTAssertNotEqual(MapScreen.nameKey("وادي لبن"), MapScreen.nameKey("وادي حنيفة"))
+    }
+}

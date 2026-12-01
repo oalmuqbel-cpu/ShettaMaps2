@@ -163,12 +163,21 @@ struct MapScreen: View {
     /// أسماء صالحة فقط (بلا معرّفات خام)، مرتبة حسب الأهمية حتى يبقى الأهم عند التزاحم.
     private func computeLandmarkPins(b: (sw: CLLocationCoordinate2D, ne: CLLocationCoordinate2D), r: MKCoordinateRegion,
                                      kinds: Set<PlaceKind>, subs: Set<WaterSub>, filtered: Bool) -> [MapOverlaySet.Pin] {
-        rawLandmarkPins(b: b, r: r, kinds: kinds, subs: subs, filtered: filtered)
+        var seen = Set<String>()
+        return rawLandmarkPins(b: b, r: r, kinds: kinds, subs: subs, filtered: filtered)
             .filter { PlaceLabelStyle.isCleanName($0.title) }
             .enumerated()
             .sorted { (PlaceLabelStyle.rank(PlaceLabelStyle.kind(forSymbol: $0.element.symbol)), $0.offset)
                     < (PlaceLabelStyle.rank(PlaceLabelStyle.kind(forSymbol: $1.element.symbol)), $1.offset) }
             .map(\.element)
+            .filter { seen.insert(Self.nameKey($0.title)).inserted }
+    }
+
+    /// مفتاح مقارنة الأسماء (بلا تشكيل ومع توحيد الهمزات والتاء المربوطة) لمنع تكرار الاسم نفسه في الشاشة.
+    static func nameKey(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: "[\u{064B}-\u{065F}\u{0640}]", with: "", options: .regularExpression)
+        for (a, b) in [("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ة", "ه"), ("ى", "ي")] { t = t.replacingOccurrences(of: a, with: b) }
+        return t.trimmingCharacters(in: .whitespaces)
     }
 
     private func rawLandmarkPins(b: (sw: CLLocationCoordinate2D, ne: CLLocationCoordinate2D), r: MKCoordinateRegion,
