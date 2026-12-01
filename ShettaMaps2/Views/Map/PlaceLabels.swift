@@ -101,7 +101,7 @@ enum PlaceLabelStyle {
         text.textColor = textColor
         text.textHaloColor = NSExpression(forConstantValue: UIColor.white.withAlphaComponent(0.92))
         text.textHaloWidth = NSExpression(forConstantValue: 1.6)
-        text.textMaxWidth = NSExpression(forConstantValue: 8)
+        text.maximumTextWidth = NSExpression(forConstantValue: 8)
         text.symbolSortKey = NSExpression(forKeyPath: "rank")
         text.textPadding = NSExpression(forConstantValue: 4)
 
