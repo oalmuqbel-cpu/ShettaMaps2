@@ -122,8 +122,32 @@ final class PersistenceTests: XCTestCase {
 
         let rec = RouteRecordingManager(context: context, location: LocationManager.shared)
         rec.recoverUnfinishedTrackIfNeeded()
+        // المسار المنقطع يُعرض للتكملة («تكمل على مسارك؟») بدل إغلاقه
+        XCTAssertTrue(rec.resumeOffer === t)
+        XCTAssertEqual(t.isComplete, false)
+
+        // التكملة: يعود التسجيل على المسار نفسه بنقاطه السابقة
+        XCTAssertTrue(rec.continueRecording(t))
+        XCTAssertEqual(rec.state, .recording)
+        XCTAssertNil(rec.resumeOffer)
+        XCTAssertEqual(rec.distance, t.points.count >= 2 ? 1_112 : 0, accuracy: 15)
+        let saved = rec.finish()
+        XCTAssertTrue(saved === t)
         XCTAssertEqual(t.isComplete, true)
-        XCTAssertNotNil(rec.recoveredNotice)
+        XCTAssertGreaterThanOrEqual(t.pointCount, 2)
+    }
+
+    func testDeclinedResumeKeepsTrack() throws {
+        let t = RecordedTrack(name: "منقطع")
+        t.points = [TrackPoint(lat: 24, lon: 46, time: Date()), TrackPoint(lat: 24.01, lon: 46, time: Date().addingTimeInterval(60))]
+        t.isComplete = false
+        context.insert(t)
+        try context.save()
+        let rec = RouteRecordingManager(context: context, location: LocationManager.shared)
+        rec.recoverUnfinishedTrackIfNeeded()
+        rec.declineResume()
+        XCTAssertEqual(t.isComplete, true)
+        XCTAssertNil(rec.resumeOffer)
     }
 
     func testBackupRoundTrip() throws {
