@@ -86,6 +86,7 @@ final class CarPlayTemplateManager: NSObject {
                 ?? CLLocationCoordinate2D(latitude: 25.38, longitude: 47.25), count: 1).first?.0 {
                 preview(Waypoint(name: e.name, coordinate: .init(latitude: e.lat, longitude: e.lon)))
             }
+        case "selftest": runSelfTest()
         case "pan":
             mapViewController.beginPan()
             mapViewController.updatePan(CGPoint(x: 220, y: 0), velocity: .zero)
@@ -364,7 +365,7 @@ final class CarPlayTemplateManager: NSObject {
     }
 
     /// بدء الملاحة من بطاقة المعاينة بالخيار الذي اختاره السائق.
-    private func startFromPreview(destination: CLLocationCoordinate2D, name: String?, choice: CPRouteChoice) {
+    func startFromPreview(destination: CLLocationCoordinate2D, name: String?, choice: CPRouteChoice) {
         let w = previewWaypoint ?? Waypoint(name: name ?? "الوجهة", coordinate: destination)
         let info = choice.userInfo as? String ?? ""
         var route: RoadRoute?

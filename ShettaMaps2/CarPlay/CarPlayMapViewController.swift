@@ -75,6 +75,11 @@ final class CarPlayMapViewController: UIViewController {
     private let role: Role
     private var mapKitView: MKMapView?
     private var libreView: MLNMapView?
+    #if DEBUG
+    /// للفحص الآلي فقط: مركز الخريطة الحالي ومسافة الكاميرا.
+    var debugCenter: CLLocationCoordinate2D? { mapKitView?.centerCoordinate ?? libreView?.centerCoordinate }
+    var debugCameraDistance: Double? { mapKitView?.camera.centerCoordinateDistance }
+    #endif
     private var cancellables = Set<AnyCancellable>()
     private var lastOverlays: MapOverlaySet?
     private(set) var isFollowing = true
