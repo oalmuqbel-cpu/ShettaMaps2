@@ -25,7 +25,7 @@ extension CarPlayTemplateManager {
             NSLog("CarPlaySelfTest %@", line)
         }
         func snap(_ name: String) {
-            let v = mapViewController.view!
+            let v = (CarPlayTemplateManager.debugCurrent ?? self).mapViewController.view!
             let img = UIGraphicsImageRenderer(bounds: v.bounds).image { _ in
                 v.drawHierarchy(in: v.bounds, afterScreenUpdates: false)
             }
@@ -35,25 +35,23 @@ extension CarPlayTemplateManager {
         func state(_ title: String) {
             let loc = env.location.location?.coordinate
             log("— \(title)")
+            let m = CarPlayTemplateManager.debugCurrent ?? self
             let monitor = CarPlayConnectionMonitor.shared
             let current = CarPlayTemplateManager.debugCurrent
             log("اتصال السيارة: \(monitor.isConnected ? "متصل" : "منقطع") · عدد الاتصالات: \(monitor.connectionCount) · نفس الاتصال: \(current === self)")
-            if let current, current !== self {
-                log("الاتصال الجديد: جلسة السيارة \(current.guidance.session != nil ? "قائمة" : "لا") · المناورة: \(current.guidance.session?.upcomingManeuvers.first?.instructionVariants.first ?? "-")")
-            }
             log("الموقع: \(loc.map { String(format: "%.5f, %.5f", $0.latitude, $0.longitude) } ?? "لا يوجد") · الإذن مسموح: \(env.location.isAuthorized)")
-            if let c = mapViewController.debugCenter {
+            if let c = m.mapViewController.debugCenter {
                 let d = loc.map { Int(GeoMath.distance($0, c)) }
                 log(String(format: "مركز الخريطة: %.5f, %.5f", c.latitude, c.longitude) + " · بعده عن موقعك: \(d.map { "\($0) م" } ?? "-")"
-                    + " · مسافة الكاميرا: \(mapViewController.debugCameraDistance.map { "\(Int($0)) م" } ?? "-")")
+                    + " · مسافة الكاميرا: \(m.mapViewController.debugCameraDistance.map { "\(Int($0)) م" } ?? "-")")
             }
-            log("المحرك: \(mapViewController.engine.rawValue) · تتبع الموقع: \(mapViewController.isFollowing)")
-            log("أزرار الشريط: \((mapTemplate.leadingNavigationBarButtons + mapTemplate.trailingNavigationBarButtons).compactMap(\.title).joined(separator: " | "))")
-            log("معاينة: \(previewWaypoint?.name ?? "لا") · طرق السيارة: \(previewRoutes.count)")
+            log("المحرك: \(m.mapViewController.engine.rawValue) · تتبع الموقع: \(m.mapViewController.isFollowing)")
+            log("أزرار الشريط: \((m.mapTemplate.leadingNavigationBarButtons + m.mapTemplate.trailingNavigationBarButtons).compactMap(\.title).joined(separator: " | "))")
+            log("معاينة: \(m.previewWaypoint?.name ?? "لا") · طرق السيارة: \(m.previewRoutes.count)")
             let snapNav = env.navigation.snapshot
-            log("الملاحة: \(snapNav.isNavigating ? "نشطة" : "متوقفة") · جلسة السيارة: \(guidance.session != nil ? "قائمة" : "لا")")
-            if let m = guidance.session?.upcomingManeuvers {
-                for (i, x) in m.enumerated() {
+            log("الملاحة: \(snapNav.isNavigating ? "نشطة" : "متوقفة") · جلسة السيارة: \(m.guidance.session != nil ? "قائمة" : "لا")")
+            if let list = m.guidance.session?.upcomingManeuvers {
+                for (i, x) in list.enumerated() {
                     let d = x.initialTravelEstimates.map { "\(Int($0.distanceRemaining.converted(to: .meters).value)) م" } ?? "-"
                     log("المناورة \(i + 1): \(x.instructionVariants.first ?? "") · \(d)")
                 }
