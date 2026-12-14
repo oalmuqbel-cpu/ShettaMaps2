@@ -104,15 +104,47 @@ final class CarPlayMapViewController: UIViewController {
     private let mapKitDelegate = CarPlayMapKitDelegate()
     private let libreDelegate = CarPlayMapLibreDelegate()
 
-    private(set) var engine: CarPlayMapEngine {
-        didSet { UserDefaults.standard.set(engine.rawValue, forKey: "carPlayEngine") }
+    /// المحرك المعروض الآن. قد يختلف مؤقتًا عن اختيار السائق (مثل التحويل للخرائط المحملة عند انقطاع الإنترنت).
+    private(set) var engine: CarPlayMapEngine
+    /// اختيار السائق المحفوظ. التحويل التلقائي لا يغيّره، فتعود الخريطة إليه حين يزول السبب.
+    private var preferredEngine: CarPlayMapEngine {
+        didSet { UserDefaults.standard.set(preferredEngine.rawValue, forKey: "carPlayEngine") }
     }
+    /// أول تمركز على موقعك تم: قبله تُضبط الكاميرا على مسافة القيادة بلا حركة.
+    private var hasCentered = false
 
     init(role: Role) {
         self.role = role
         let saved = CarPlayMapEngine(rawValue: UserDefaults.standard.string(forKey: "carPlayEngine") ?? "") ?? .mapKitStandard
+        self.preferredEngine = saved
         self.engine = saved
         super.init(nibName: nil, bundle: nil)
+    }
+
+    /// موقعك الآن، أو آخر موقع معروف (قبل أول قراءة GPS) حتى لا تبدأ الخريطة على العالم كله.
+    private var startCoordinate: CLLocationCoordinate2D? {
+        env.location.location?.coordinate ?? env.location.lastKnownCoordinate?.0
+    }
+
+    /// المحرك المناسب الآن حسب اختيار السائق والإنترنت والخرائط المحملة:
+    /// - دون إنترنت ومع خرائط محملة لموقعك: الخرائط المحملة.
+    /// - الخرائط المحملة مختارة لكنها لا تغطي موقعك والإنترنت متاح: خرائط Apple بدل شاشة فارغة.
+    /// - غير ذلك: اختيار السائق.
+    private func suitableEngine() -> CarPlayMapEngine {
+        let online = env.network.isOnline
+        let covered = startCoordinate.map { env.offlineMaps.hasOfflineCoverage(at: $0) }
+        if !online, preferredEngine != .offline, covered == true { return .offline }
+        if online, preferredEngine == .offline, covered == false { return .mapKitStandard }
+        return preferredEngine
+    }
+
+    /// يطبّق المحرك المناسب دون تغيير اختيار السائق.
+    private func applySuitableEngine(reason: String) {
+        let e = suitableEngine()
+        guard e != engine else { return }
+        engine = e
+        buildMap()
+        CarPlayConnectionMonitor.shared.log(reason)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -128,11 +160,7 @@ final class CarPlayMapViewController: UIViewController {
             if self.traitCollection.userInterfaceStyle == .dark, let m = self.libreView { MapLibreNightStyle.apply(to: m) }
             self.applyDataLayers()
         }
-        // بدون إنترنت ومع توفر خرائط محلية: نبدأ بمحرك دون إنترنت تلقائيًا
-        if !env.network.isOnline, engine != .offline,
-           let c = env.location.location?.coordinate, env.offlineMaps.hasOfflineCoverage(at: c) {
-            engine = .offline
-        }
+        engine = suitableEngine()
         buildMap()
         bind()
         if role == .cluster { setupClusterSign() }
@@ -239,7 +267,7 @@ final class CarPlayMapViewController: UIViewController {
             clusterSign.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
         ])
         SpeedLimitStore.shared.$state
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateClusterSign() }
             .store(in: &cancellables)
     }
@@ -272,6 +300,7 @@ final class CarPlayMapViewController: UIViewController {
 
     /// تغيير نوع الخريطة. force يعيد البناء حتى لو لم يتغير المحرك (مثل تغيير ملف الخرائط المحلي).
     func setEngine(_ e: CarPlayMapEngine, force: Bool = false) {
+        preferredEngine = e
         guard e != engine || force else { return }
         engine = e
         buildMap()
@@ -282,6 +311,7 @@ final class CarPlayMapViewController: UIViewController {
         libreView?.removeFromSuperview(); libreView = nil
         lastOverlays = nil
         lastDataRegion = nil
+        hasCentered = false
 
         switch engine {
         case .mapKitStandard, .mapKitTerrain, .mapKitSatellite:
@@ -300,7 +330,7 @@ final class CarPlayMapViewController: UIViewController {
             m.isPitchEnabled = false
             view.insertSubview(m, at: 0) // تحت فقاعة السرعة
             mapKitView = m
-            if let c = previewCoordinate ?? env.location.location?.coordinate {
+            if let c = previewCoordinate ?? startCoordinate {
                 m.setRegion(MKCoordinateRegion(center: c, latitudinalMeters: zoomMeters, longitudinalMeters: zoomMeters), animated: false)
             }
         case .offline:
@@ -314,7 +344,7 @@ final class CarPlayMapViewController: UIViewController {
             m.allowsTilting = false
             view.insertSubview(m, at: 0)
             libreView = m
-            if let c = env.location.location?.coordinate {
+            if let c = startCoordinate {
                 m.setCenter(c, zoomLevel: role == .cluster ? 14 : 13, animated: false)
             }
             if isFollowing { m.userTrackingMode = CarPlaySettings.northUp ? .follow : .followWithCourse }
@@ -330,17 +360,17 @@ final class CarPlayMapViewController: UIViewController {
 
     private func bind() {
         env.location.locationPublisher
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] loc in self?.locationChanged(loc) }
             .store(in: &cancellables)
 
         env.navigation.$snapshot
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshOverlays(force: false) }
             .store(in: &cancellables)
 
         env.recorder.$liveSegments
-            .throttle(for: .seconds(2), scheduler: RunLoop.main, latest: true)
+            .throttle(for: .seconds(2), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] _ in self?.refreshOverlays(force: false) }
             .store(in: &cancellables)
 
@@ -351,7 +381,7 @@ final class CarPlayMapViewController: UIViewController {
             .merge(with: RainForecastService.shared.$frames.map { _ in () })
             .merge(with: ReserveService.shared.$revision.map { _ in () })
             .dropFirst(5)
-            .throttle(for: .seconds(3), scheduler: RunLoop.main, latest: true)
+            .throttle(for: .seconds(3), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] _ in
                 guard let self, self.role == .main, !self.gestureActive else { return }
                 // من البيانات المحلية فقط، دون جلب جديد من الخادم
@@ -362,28 +392,25 @@ final class CarPlayMapViewController: UIViewController {
 
         env.network.$isOnline
             .removeDuplicates()
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] online in
                 guard let self else { return }
-                // عند انقطاع الإنترنت ننتقل للخرائط المحملة إن وجدت تغطية
-                if !online, self.engine != .offline, let c = self.env.location.location?.coordinate,
-                   self.env.offlineMaps.hasOfflineCoverage(at: c) {
-                    self.setEngine(.offline)
-                    CarPlayConnectionMonitor.shared.log("انقطع الإنترنت: التحويل إلى الخرائط المحملة")
-                }
+                // انقطع الإنترنت: الخرائط المحملة إن وجدت. عاد: نرجع لاختيار السائق (كانت تبقى عالقة سابقًا)
+                self.applySuitableEngine(reason: online ? "عاد الإنترنت: الرجوع إلى الخريطة المختارة"
+                                                        : "انقطع الإنترنت: التحويل إلى الخرائط المحملة")
             }
             .store(in: &cancellables)
 
         // أي تغيير في إعدادات الطبقات من الهاتف أو من السيارة يظهر فورًا
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
+            .debounce(for: .milliseconds(400), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.settingsMaybeChanged() }
             .store(in: &cancellables)
 
         // اكتمال تنزيل ردميات أو تحديث بيانات المجتمع يعيد الرسم
         DirtRoadsStore.shared.$installed
             .dropFirst()
-            .debounce(for: .seconds(1), scheduler: RunLoop.main)
+            .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.collectData(); self?.applyAll() }
             .store(in: &cancellables)
     }
@@ -418,16 +445,26 @@ final class CarPlayMapViewController: UIViewController {
         if let m = mapKitView {
             let heading: CLLocationDirection = northUp ? 0 : ((loc.course >= 0 && loc.speed > 3) ? loc.course : m.camera.heading)
             let current = m.camera.centerCoordinateDistance > 0 ? m.camera.centerCoordinateDistance : zoomMeters
-            let distance = autoDistance(for: loc) ?? current
+            // أول قراءة: مسافة القيادة المعتادة، لا مسافة الكاميرا السابقة (قد تكون منظر العالم كله)
+            let distance = autoDistance(for: loc) ?? (hasCentered ? current : zoomMeters)
             // السيارة في الجزء السفلي والطريق أمامها: نزيح المركز للأمام باتجاه السير (لا في وضع الشمال للأعلى)
             let center = northUp ? loc.coordinate : GeoMath.destination(from: loc.coordinate, distance: distance * 0.22, bearing: heading)
             let camera = MKMapCamera(lookingAtCenter: center, fromDistance: distance, pitch: 0, heading: heading)
+            if !hasCentered {
+                hasCentered = true
+                m.setCamera(camera, animated: false)
+                return
+            }
             // حركة متصلة بين القراءات (كل ثانية) بدل القفز
             UIView.animate(withDuration: 0.95, delay: 0, options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]) {
                 m.camera = camera
             }
         } else if let m = libreView {
             let mode: MLNUserTrackingMode = northUp ? .follow : .followWithCourse
+            if !hasCentered {
+                hasCentered = true
+                m.setCenter(loc.coordinate, zoomLevel: max(m.zoomLevel, role == .cluster ? 14 : 13), animated: false)
+            }
             if m.userTrackingMode != mode { m.setUserTrackingMode(mode, animated: true, completionHandler: nil) }
             // السيارة أسفل الشاشة في وضع اتجاه السير
             let top: CGFloat = northUp ? 0 : m.bounds.height * 0.40

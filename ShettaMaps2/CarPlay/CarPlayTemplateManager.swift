@@ -4,33 +4,38 @@ import MapKit
 import Combine
 import SwiftData
 
-/// يبني قوالب CarPlay الرسمية (CPMapTemplate وCPListTemplate) ويزامن جلسة الملاحة مع الحالة المشتركة على الهاتف.
+/// يدير واجهة CarPlay الرئيسية: قالب الخريطة وأزراره، ومعاينة الوجهة قبل الانطلاق، وجلسة الملاحة.
+///
+/// للواجهة ثلاث حالات فقط:
+/// - تصفح: الخريطة تتبع موقعك، وأزرار الوجهات والبحث والطبقات والمزيد.
+/// - معاينة: تظهر الوجهة وزر «ابدأ» فورًا، وطرق السيارة تُضاف حين تجهز دون انتظارها.
+/// - ملاحة: جلسة ملاحة رسمية بالمناورات والمسافة والوقت (CarPlayGuidance)، وزر «إنهاء».
 @MainActor
 final class CarPlayTemplateManager: NSObject {
     let interfaceController: CPInterfaceController
     let mapViewController: CarPlayMapViewController
     let mapTemplate = CPMapTemplate()
     let env = AppEnvironment.shared
+    private(set) lazy var guidance = CarPlayGuidance(mapTemplate: mapTemplate)
 
-    private var session: CPNavigationSession?
-    private var sessionRevision: Int?
-    private var currentTrip: CPTrip?
-    private var lastInstruction = ""
-    private var lastEstimateUpdate = Date.distantPast
-    private var lastWeakAlert = Date.distantPast
-    private var arrivedAlertShown = false
-    private var barShowsNavigation: Bool?
-    /// الوجهة المعروضة للمعاينة على الخريطة قبل بدء الملاحة.
+    /// الوجهة المعروضة للمعاينة قبل بدء الملاحة.
     var previewWaypoint: Waypoint?
-    /// طرق السيارة المحسوبة للمعاينة الحالية، ووجهتها.
+    /// طرق السيارة المحسوبة للمعاينة الحالية.
     var previewRoutes: [RoadRoute] = []
-    var routesFor: Waypoint?
+    private var previewTask: Task<Void, Never>?
+    /// سبب عدم توفر طرق السيارة للمعاينة الحالية (يظهر تحت خيار «خط مباشر»).
+    private var previewNote: String?
+
     /// قوائم مفتوحة تُحدَّث في مكانها.
     weak var layersTemplate: CPListTemplate?
     weak var regionsTemplate: CPListTemplate?
     weak var moreTemplate: CPListTemplate?
     weak var kindsTemplate: CPListTemplate?
     var cancellables = Set<AnyCancellable>()
+
+    private var lastWeakAlert = Date.distantPast
+    private var barState: String?
+    private var waitingForFix = false
 
     init(interfaceController: CPInterfaceController, window: CPWindow) {
         self.interfaceController = interfaceController
@@ -43,12 +48,20 @@ final class CarPlayTemplateManager: NSObject {
         mapTemplate.hidesButtonsWithNavigationBar = false
         mapTemplate.guidanceBackgroundColor = UIColor(red: 0.33, green: 0.21, blue: 0.11, alpha: 1)
         mapTemplate.tripEstimateStyle = .dark
-        configureButtons()
+        guidance.onAlert = { [weak self] title, subtitle, duration in
+            self?.presentAlert(title: title, subtitle: subtitle, duration: duration)
+        }
+        updateMapButtons()
+        updateBarButtons()
 
         interfaceController.setRootTemplate(mapTemplate, animated: false, completion: nil)
-        bind()
         env.location.setAutomotive(true)
         env.location.beginBackgroundUpdates(reason: "carplay")
+        bind()
+        // ملاحة بدأت على الهاتف قبل الاتصال: تظهر في السيارة فورًا
+        guidance.sync(env.navigation.snapshot)
+        updateBarButtons()
+        checkLocationAccess()
         #if DEBUG
         // لقطات شاشة آلية: فتح قائمة محددة بعد الاتصال
         let args = ProcessInfo.processInfo.arguments
@@ -84,21 +97,38 @@ final class CarPlayTemplateManager: NSObject {
     func disconnect() {
         // الجلسة على CarPlay تنتهي، لكن حالة الملاحة على الهاتف تبقى كما هي
         cancellables.removeAll()
-        session?.cancelTrip()
-        session = nil
-        sessionRevision = nil
+        previewTask?.cancel()
+        previewTask = nil
+        guidance.finish(cancelled: true)
         env.location.setAutomotive(false)
         env.location.endBackgroundUpdates(reason: "carplay")
+    }
+
+    // MARK: - الموقع
+
+    /// إذن الموقع لا يُطلب من شاشة السيارة، فنوضح للسائق ما يفعله على الجوال بدل خريطة صامتة.
+    private func checkLocationAccess() {
+        let loc = env.location
+        if loc.isDenied {
+            presentAlert(title: "الموقع غير مسموح",
+                         subtitle: "من إعدادات الجوال اسمح لسَمْت بالوصول إلى موقعك.", duration: 10)
+        } else if !loc.isAuthorized {
+            presentAlert(title: "افتح سَمْت في الجوال",
+                         subtitle: "اسمح بالوصول إلى موقعك مرة واحدة حتى يظهر على الخريطة.", duration: 10)
+        } else if loc.location == nil {
+            waitingForFix = true
+            // تنبيه واحد فقط إذا تأخرت أول قراءة
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                guard let self, self.waitingForFix, self.env.location.location == nil else { return }
+                self.presentAlert(title: "بانتظار إشارة GPS",
+                                  subtitle: "يظهر موقعك فور وصول أول قراءة.", duration: 6)
+            }
+        }
     }
 
     // MARK: - الأزرار
 
     private var isPanning = false
-
-    private func configureButtons() {
-        updateMapButtons()
-        updateBarButtons()
-    }
 
     /// أزرار الخريطة. في وضع التحريك تُخفي السيارة بعض الأزرار، فنبقي التكبير والتصغير وزر الخروج فقط
     /// حتى لا يختفي زر التكبير بعد استخدام الأسهم.
@@ -120,22 +150,25 @@ final class CarPlayTemplateManager: NSObject {
         }
     }
 
-    /// أزرار الشريط العلوي: بحد أقصى زران في كل جهة (قيد CarPlay).
+    /// أزرار الشريط العلوي حسب الحالة: بحد أقصى زران في كل جهة (قيد CarPlay).
     func updateBarButtons() {
+        let state = previewWaypoint != nil ? "preview" : (env.navigation.snapshot.isNavigating ? "nav" : "browse")
+        guard state != barState else { return }
+        barState = state
         let destinations = CPBarButton(title: "الوجهات") { [weak self] _ in self?.showDestinations() }
         let search = CPBarButton(title: "بحث") { [weak self] _ in self?.showSearch() }
         let layers = CPBarButton(title: "الطبقات") { [weak self] _ in self?.showLayers() }
         let more = CPBarButton(title: "المزيد") { [weak self] _ in self?.showMore() }
-
-        if previewWaypoint != nil {
+        switch state {
+        case "preview":
             let cancel = CPBarButton(title: "إلغاء") { [weak self] _ in self?.cancelPreview() }
             mapTemplate.leadingNavigationBarButtons = [destinations, search]
             mapTemplate.trailingNavigationBarButtons = [cancel]
-        } else if env.navigation.snapshot.isNavigating {
+        case "nav":
             let end = CPBarButton(title: "إنهاء") { [weak self] _ in self?.confirmEndNavigation() }
             mapTemplate.leadingNavigationBarButtons = [destinations, layers]
             mapTemplate.trailingNavigationBarButtons = [end, more]
-        } else {
+        default:
             mapTemplate.leadingNavigationBarButtons = [destinations, search]
             mapTemplate.trailingNavigationBarButtons = [layers, more]
         }
@@ -144,25 +177,44 @@ final class CarPlayTemplateManager: NSObject {
     // MARK: - المزامنة
 
     private func bind() {
+        // الطابور الرئيسي وليس RunLoop.main: RunLoop يؤجل التحديثات أثناء لمس الشاشة أو تدوير المقبض
         env.navigation.$snapshot
-            .receive(on: RunLoop.main)
-            .sink { [weak self] snap in self?.sync(snap) }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] snap in self?.navigationChanged(snap) }
             .store(in: &cancellables)
 
         env.location.locationPublisher
-            .throttle(for: .seconds(15), scheduler: RunLoop.main, latest: true)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.waitingForFix = false }
+            .store(in: &cancellables)
+
+        env.location.locationPublisher
+            .throttle(for: .seconds(15), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] _ in self?.checkGPSQuality() }
+            .store(in: &cancellables)
+
+        // سمح المستخدم بالموقع من الجوال أثناء الاتصال: نبدأ التحديثات ونعيد التمركز
+        env.location.$authorization
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.env.location.isAuthorized else { return }
+                self.env.location.start()
+                self.env.location.beginBackgroundUpdates(reason: "carplay")
+                self.mapViewController.recenter()
+            }
             .store(in: &cancellables)
 
         // تنبيه تجاوز السرعة: تنبيه ملاحي قصير من قوالب CarPlay (لا يُرسم شيء فوق الخريطة)
         SpeedLimitStore.shared.alerts
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] limit in self?.presentSpeedAlert(limit) }
             .store(in: &cancellables)
 
         // تقدم تنزيل الخرائط يظهر مباشرة في القوائم المفتوحة
         env.offlineMaps.$regions
-            .throttle(for: .seconds(2), scheduler: RunLoop.main, latest: true)
+            .throttle(for: .seconds(2), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] _ in
                 self?.reloadRegions()
                 self?.reloadLayers()
@@ -170,174 +222,157 @@ final class CarPlayTemplateManager: NSObject {
             .store(in: &cancellables)
     }
 
-    private func sync(_ snap: NavigationSnapshot) {
+    private func navigationChanged(_ snap: NavigationSnapshot) {
         // بدأت ملاحة (من الهاتف مثلًا) أثناء معاينة وجهة: تُلغى المعاينة
-        if snap.isNavigating, previewWaypoint != nil {
-            mapTemplate.hideTripPreviews()
-            previewWaypoint = nil
-            mapViewController.showPreview(nil)
-            barShowsNavigation = nil
-        }
-        if barShowsNavigation != snap.isNavigating {
-            barShowsNavigation = snap.isNavigating
-            updateBarButtons()
-        }
-        guard snap.isNavigating, let plan = snap.plan else {
-            if let session {
-                session.finishTrip()
-                self.session = nil
-                sessionRevision = nil
-                currentTrip = nil
-                mapTemplate.hideTripPreviews()
+        if snap.isNavigating, previewWaypoint != nil { endPreview() }
+        guidance.sync(snap)
+        updateBarButtons()
+    }
+
+    // MARK: - معاينة الوجهة
+
+    /// يعرض الوجهة فورًا مع زر «ابدأ». الخط المباشر متاح دائمًا، وطرق السيارة تُضاف حين يكتمل حسابها.
+    /// أثناء ملاحة نشطة يطلب تأكيد تغيير الوجهة.
+    func preview(_ w: Waypoint) {
+        interfaceController.popToRootTemplate(animated: true, completion: nil)
+        if env.navigation.snapshot.isNavigating {
+            let change = CPAlertAction(title: "تغيير الوجهة", style: .default) { [weak self] _ in
+                self?.interfaceController.dismissTemplate(animated: true, completion: nil)
+                self?.env.navigation.navigate(to: w)
             }
-            arrivedAlertShown = false
+            let cancel = CPAlertAction(title: "إلغاء", style: .cancel) { [weak self] _ in
+                self?.interfaceController.dismissTemplate(animated: true, completion: nil)
+            }
+            interfaceController.presentTemplate(CPAlertTemplate(titleVariants: ["الملاحة إلى \(w.name)؟"], actions: [change, cancel]),
+                                                animated: true, completion: nil)
             return
         }
-        // بدء جلسة جديدة عند تغير الخطة (أو عند إعادة اتصال CarPlay أثناء ملاحة نشطة)
-        if session == nil || sessionRevision != snap.planRevision {
-            session?.cancelTrip()
-            let trip = makeTrip(plan)
-            currentTrip = trip
-            session = mapTemplate.startNavigationSession(for: trip)
-            sessionRevision = snap.planRevision
-            lastInstruction = ""
-            arrivedAlertShown = false
-            CarPlayConnectionMonitor.shared.log("بدء جلسة ملاحة إلى \(plan.destination.name)")
-            if plan.mode == .direct { presentDirectLineNotice() }
-        }
-        guard let session else { return }
-
-        if snap.status == .arrived {
-            if !arrivedAlertShown {
-                arrivedAlertShown = true
-                let m = makeManeuver(text: "وصلت إلى \(plan.destination.name)", detail: nil, symbol: Self.turnImage(nil), distance: 0)
-                session.upcomingManeuvers = [m]
-                presentAlert(title: "وصلت إلى الوجهة", subtitle: plan.destination.name, duration: 8)
-            }
+        previewTask?.cancel()
+        previewWaypoint = w
+        previewRoutes = []
+        previewNote = nil
+        mapViewController.showPreview(w.coordinate)
+        updateBarButtons()
+        guard let here = env.location.location?.coordinate else {
+            // دون موقع لا يُحسب طريق، لكن الخط المباشر يبدأ ويتحدث فور وصول الإشارة
+            previewNote = "بانتظار موقعك"
+            showTripPreview(loading: false)
             return
         }
-
-        guard let p = snap.progress else {
-            if lastInstruction.isEmpty {
-                session.pauseTrip(for: .loading, description: "بانتظار إشارة GPS")
-                lastInstruction = "-"
+        showTripPreview(loading: true)
+        let id = w.id
+        previewTask = Task { [weak self] in
+            let result = await Self.routes(from: here, to: w.coordinate, timeout: 12)
+            guard let self, !Task.isCancelled, self.previewWaypoint?.id == id else { return }
+            switch result {
+            case .success(let list):
+                self.previewRoutes = list
+                self.previewNote = list.isEmpty ? "لا يوجد طريق معروف" : nil
+            case .failure(let error):
+                self.previewNote = Self.shortReason(error)
             }
-            return
-        }
-
-        // نص قصير يُقرأ بلمحة؛ تنبيه «الخط المباشر ليس طريقًا مضمونًا» يظهر مرة عند بدء الملاحة
-        let detail: String? = snap.roadRoute == nil ? Fmt.bearing(p.bearingToTarget) : nil
-        let stepDistance: Double
-        let relative: Double?
-        if let step = snap.currentRoadStep, let here = env.location.location?.coordinate {
-            stepDistance = GeoMath.distance(here, step.endCoordinate)
-            relative = env.location.currentHeadingDegrees.map { GeoMath.angleDelta(from: $0, to: GeoMath.bearing(from: here, to: step.endCoordinate)) }
-        } else {
-            stepDistance = p.distanceToTarget
-            relative = p.relativeBearing
-        }
-
-        let key = "\(snap.instruction)|\(p.targetIndex)|\(snap.roadStepIndex)|\(Int((relative ?? 0) / 20))"
-        if key != lastInstruction {
-            lastInstruction = key
-            if let route = snap.roadRoute, let step = snap.currentRoadStep {
-                // توجيه منعطف بمنعطف: المناورة الحالية والتي تليها
-                var list = [makeManeuver(text: step.instruction, detail: nil, symbol: Self.turnImage(step.turnAngle), distance: stepDistance)]
-                let ni = snap.roadStepIndex + 1
-                if ni < route.steps.count {
-                    let n = route.steps[ni]
-                    list.append(makeManeuver(text: n.instruction, detail: nil, symbol: Self.turnImage(n.turnAngle), distance: n.distance))
-                }
-                session.upcomingManeuvers = list
-            } else {
-                session.upcomingManeuvers = [makeManeuver(text: snap.instruction, detail: detail,
-                                                          symbol: Self.arrowImage(relative: relative ?? 0), distance: stepDistance)]
-            }
-        }
-        if Date().timeIntervalSince(lastEstimateUpdate) > 1, let maneuver = session.upcomingManeuvers.first {
-            lastEstimateUpdate = Date()
-            let step = CPTravelEstimates(distanceRemaining: Self.measure(stepDistance),
-                                         timeRemaining: 0)
-            session.updateEstimates(step, for: maneuver)
-            if let trip = currentTrip {
-                let total = CPTravelEstimates(distanceRemaining: Self.measure(p.remainingDistance),
-                                              timeRemaining: p.estimatedSeconds ?? 0)
-                mapTemplate.update(total, for: trip, with: .default)
-            }
+            self.showTripPreview(loading: false)
         }
     }
 
-    func makeTrip(_ plan: NavigationPlan) -> CPTrip {
-        let originCoord = env.location.location?.coordinate ?? plan.origin?.coordinate ?? plan.destination.coordinate
-        let origin = MKMapItem(placemark: MKPlacemark(coordinate: originCoord))
+    /// حساب الطرق بمهلة: لا تبقى المعاينة معلقة إذا تأخر الحساب أو تنزيل الطرق الترابية.
+    static func routes(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D,
+                       timeout: TimeInterval) async -> Result<[RoadRoute], Error> {
+        await withTaskGroup(of: Result<[RoadRoute], Error>?.self) { group in
+            group.addTask {
+                do { return .success(try await RoadRoutingService.routes(from: from, to: to)) }
+                catch { return .failure(error) }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? .failure(RoutingTimeout())
+        }
+    }
+
+    struct RoutingTimeout: Error {}
+
+    /// سبب قصير يُقرأ بلمحة تحت خيار «خط مباشر».
+    static func shortReason(_ error: Error) -> String {
+        switch error {
+        case OfflineRouter.RouterError.noGraph: return "طرق المنطقة غير منزّلة في الجوال"
+        case OfflineRouter.RouterError.notOnRoad: return "الوجهة بعيدة عن الطرق المعروفة"
+        case is RoutingTimeout: return "تأخر حساب الطريق"
+        default: return "لا يوجد طريق قيادة معروف"
+        }
+    }
+
+    /// يعرض (أو يحدّث) بطاقة المعاينة بخياراتها: طرق السيارة أولًا ثم الخط المباشر.
+    private func showTripPreview(loading: Bool) {
+        guard let w = previewWaypoint else { return }
+        let here = env.location.location?.coordinate
+        let origin = MKMapItem(placemark: MKPlacemark(coordinate: here ?? w.coordinate))
         origin.name = "موقعي"
-        let dest = MKMapItem(placemark: MKPlacemark(coordinate: plan.destination.coordinate))
-        dest.name = plan.destination.name
-        let distance = Fmt.distance(GeoMath.distance(originCoord, plan.destination.coordinate))
-        let summary = plan.mode == .direct ? "خط مباشر \(distance)" : "عبر الطرق المعروفة"
-        let info = plan.mode == .direct ? ["إرشاد جغرافي وليس طريقًا مضمونًا"] : ["تعليمات الطرق عند توفرها"]
-        let choice = CPRouteChoice(summaryVariants: [summary], additionalInformationVariants: info, selectionSummaryVariants: [summary])
-        return CPTrip(origin: origin, destination: dest, routeChoices: [choice])
-    }
+        let dest = MKMapItem(placemark: MKPlacemark(coordinate: w.coordinate))
+        dest.name = w.name
 
-    private func makeManeuver(text: String, detail: String?, symbol: UIImage, distance: Double) -> CPManeuver {
-        let m = CPManeuver()
-        var variants = [text]
-        if let detail { variants = [text, text + " · " + detail] }
-        m.instructionVariants = variants
-        m.symbolImage = symbol
-        m.initialTravelEstimates = CPTravelEstimates(distanceRemaining: Self.measure(distance),
-                                                     timeRemaining: 0)
-        return m
-    }
-
-    /// المسافة بوحدة مناسبة للقراءة السريعة: كم بعد الكيلومتر الأول، ومتر مقرّب قبله.
-    static func measure(_ m: Double) -> Measurement<UnitLength> {
-        if m >= 1000 {
-            let km = m / 1000
-            return Measurement(value: km < 10 ? (km * 10).rounded() / 10 : km.rounded(), unit: .kilometers)
+        var choices: [CPRouteChoice] = []
+        for (i, r) in previewRoutes.prefix(3).enumerated() {
+            let time = Fmt.tripDuration(r.expectedTravelTime), dist = Fmt.distance(r.distance)
+            let road = CPRouteChoice(summaryVariants: [r.name.isEmpty ? "طريق \(i + 1)" : "عبر \(r.name)", "طريق \(i + 1)"],
+                                     additionalInformationVariants: ["\(time) · \(dist)" + (i == 0 ? " · الأسرع" : "")],
+                                     selectionSummaryVariants: ["\(time) · \(dist)"])
+            road.userInfo = "road:\(i)"
+            choices.append(road)
         }
-        return Measurement(value: max(0, (m / 10).rounded() * 10), unit: .meters)
+        let straight = distanceText(to: w.coordinate) ?? w.name
+        var info = "اتجاه ومسافة فقط، وليس طريقًا مضمونًا. يعمل دون إنترنت"
+        if loading { info = "جارٍ حساب طرق السيارة · " + info }
+        else if let note = previewNote { info = note + " · " + info }
+        let direct = CPRouteChoice(summaryVariants: ["خط مباشر", "مباشر"],
+                                   additionalInformationVariants: [info],
+                                   selectionSummaryVariants: ["خط مباشر · \(straight)"])
+        direct.userInfo = GuidanceMode.direct.rawValue
+        choices.append(direct)
+
+        let trip = CPTrip(origin: origin, destination: dest, routeChoices: choices)
+        mapTemplate.showTripPreviews([trip], textConfiguration: CPTripPreviewTextConfiguration(
+            startButtonTitle: "ابدأ", additionalRoutesButtonTitle: "خيارات", overviewButtonTitle: nil))
+        if let first = previewRoutes.first { mapViewController.showPreviewRoute(first.coordinates) }
     }
 
-    /// رمز المناورة على الطريق حسب زاوية الانعطاف (موجبة لليمين)، وعلم الوصول عند nil.
-    static func turnImage(_ angle: Double?) -> UIImage {
-        let name: String
-        switch angle {
-        case nil: name = "flag.checkered"
-        case let a? where abs(a) < 20: name = "arrow.up"
-        case let a? where abs(a) < 60: name = a > 0 ? "arrow.up.right" : "arrow.up.left"
-        case let a? where abs(a) < 150: name = a > 0 ? "arrow.turn.up.right" : "arrow.turn.up.left"
-        case let a?: name = a > 0 ? "arrow.uturn.right" : "arrow.uturn.left"
-        }
-        let config = UIImage.SymbolConfiguration(pointSize: 44, weight: .bold)
-        let img = UIImage(systemName: name, withConfiguration: config) ?? UIImage(systemName: "arrow.up", withConfiguration: config)!
-        return img.withTintColor(.white, renderingMode: .alwaysOriginal)
+    func cancelPreview() { endPreview() }
+
+    private func endPreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        mapTemplate.hideTripPreviews()
+        previewWaypoint = nil
+        previewNote = nil
+        mapViewController.showPreview(nil)
+        updateBarButtons()
     }
 
-    /// سهم يدور حسب الاتجاه النسبي للهدف (للإرشاد بالخط المباشر).
-    static func arrowImage(relative: Double) -> UIImage {
-        let size = CGSize(width: 64, height: 64)
-        let config = UIImage.SymbolConfiguration(pointSize: 44, weight: .bold)
-        let symbol = UIImage(systemName: "arrow.up", withConfiguration: config)?
-            .withTintColor(.white, renderingMode: .alwaysOriginal)
-        return UIGraphicsImageRenderer(size: size).image { ctx in
-            guard let symbol else { return }
-            let cg = ctx.cgContext
-            cg.translateBy(x: size.width / 2, y: size.height / 2)
-            cg.rotate(by: CGFloat(relative * .pi / 180))
-            let s = symbol.size
-            symbol.draw(in: CGRect(x: -s.width / 2, y: -s.height / 2, width: s.width, height: s.height))
+    /// بدء الملاحة من بطاقة المعاينة بالخيار الذي اختاره السائق.
+    private func startFromPreview(destination: CLLocationCoordinate2D, name: String?, choice: CPRouteChoice) {
+        let w = previewWaypoint ?? Waypoint(name: name ?? "الوجهة", coordinate: destination)
+        let info = choice.userInfo as? String ?? ""
+        var route: RoadRoute?
+        if info.hasPrefix("road:"), let i = Int(info.dropFirst(5)), previewRoutes.indices.contains(i) {
+            route = previewRoutes[i]
         }
+        endPreview()
+        previewRoutes = []
+        if let route {
+            let origin = env.location.location.map { Waypoint(name: "موقعي", coordinate: $0.coordinate) }
+            env.navigation.start(NavigationPlan(origin: origin, waypoints: [], destination: w, mode: .road), presetRoute: route)
+        } else {
+            env.navigation.navigate(to: w, mode: GuidanceMode(rawValue: info) ?? .direct)
+        }
+        // الجلسة تبدأ في السيارة فورًا دون انتظار دورة التحديث التالية
+        guidance.sync(env.navigation.snapshot)
+        updateBarButtons()
     }
 
     // MARK: - التنبيهات
-
-    private func presentDirectLineNotice() {
-        presentAlert(title: "إرشاد بخط مباشر",
-                     subtitle: "يوضح الاتجاه والمسافة فقط وليس طريقًا مضمونًا. انتبه للتضاريس.",
-                     duration: 8)
-    }
 
     private func presentSpeedAlert(_ limit: Int) {
         // يستبدل أي تنبيه سرعة سابق ولا يحتاج لمسة: يختفي تلقائيًا
@@ -369,8 +404,8 @@ final class CarPlayTemplateManager: NSObject {
 
     func confirmEndNavigation() {
         let end = CPAlertAction(title: "إنهاء الملاحة", style: .destructive) { [weak self] _ in
-            self?.env.navigation.stop()
             self?.interfaceController.dismissTemplate(animated: true, completion: nil)
+            self?.env.navigation.stop()
         }
         let cancel = CPAlertAction(title: "متابعة", style: .cancel) { [weak self] _ in
             self?.interfaceController.dismissTemplate(animated: true, completion: nil)
@@ -378,7 +413,6 @@ final class CarPlayTemplateManager: NSObject {
         interfaceController.presentTemplate(CPAlertTemplate(titleVariants: ["إنهاء الملاحة؟"], actions: [end, cancel]),
                                             animated: true, completion: nil)
     }
-
 }
 
 // MARK: - CPMapTemplateDelegate
@@ -437,7 +471,7 @@ extension CarPlayTemplateManager: CPMapTemplateDelegate {
 
     nonisolated func mapTemplateDidCancelNavigation(_ mapTemplate: CPMapTemplate) {
         MainActor.assumeIsolated {
-            session = nil
+            guidance.systemCancelled()
             env.navigation.stop()
         }
     }
@@ -456,21 +490,7 @@ extension CarPlayTemplateManager: CPMapTemplateDelegate {
 
     nonisolated func mapTemplate(_ mapTemplate: CPMapTemplate, startedTrip trip: CPTrip, using routeChoice: CPRouteChoice) {
         MainActor.assumeIsolated {
-            mapTemplate.hideTripPreviews()
-            let c = trip.destination.placemark.coordinate
-            let w = previewWaypoint ?? Waypoint(name: trip.destination.name ?? "الوجهة", coordinate: c)
-            let info = routeChoice.userInfo as? String ?? ""
-            previewWaypoint = nil
-            mapViewController.showPreview(nil)
-            if info.hasPrefix("road:"), let i = Int(info.dropFirst(5)), previewRoutes.indices.contains(i) {
-                let origin = env.location.location.map { Waypoint(name: "موقعي", coordinate: $0.coordinate) }
-                env.navigation.start(NavigationPlan(origin: origin, waypoints: [], destination: w, mode: .road),
-                                     presetRoute: previewRoutes[i])
-            } else {
-                env.navigation.navigate(to: w, mode: GuidanceMode(rawValue: info) ?? .direct)
-            }
-            previewRoutes = []
-            updateBarButtons()
+            startFromPreview(destination: trip.destination.placemark.coordinate, name: trip.destination.name, choice: routeChoice)
         }
     }
 }
