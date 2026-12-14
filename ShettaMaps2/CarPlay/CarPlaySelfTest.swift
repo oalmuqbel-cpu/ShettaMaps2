@@ -22,7 +22,7 @@ extension CarPlayTemplateManager {
         func snap(_ name: String) {
             let v = mapViewController.view!
             let img = UIGraphicsImageRenderer(bounds: v.bounds).image { _ in
-                v.drawHierarchy(in: v.bounds, afterScreenUpdates: true)
+                v.drawHierarchy(in: v.bounds, afterScreenUpdates: false)
             }
             try? img.pngData()?.write(to: dir.appendingPathComponent("\(name).png"))
             log("صورة \(name) بحجم \(Int(v.bounds.width))x\(Int(v.bounds.height))")
@@ -30,6 +30,12 @@ extension CarPlayTemplateManager {
         func state(_ title: String) {
             let loc = env.location.location?.coordinate
             log("— \(title)")
+            let monitor = CarPlayConnectionMonitor.shared
+            let current = CarPlayTemplateManager.debugCurrent
+            log("اتصال السيارة: \(monitor.isConnected ? "متصل" : "منقطع") · عدد الاتصالات: \(monitor.connectionCount) · نفس الاتصال: \(current === self)")
+            if let current, current !== self {
+                log("الاتصال الجديد: جلسة السيارة \(current.guidance.session != nil ? "قائمة" : "لا") · المناورة: \(current.guidance.session?.upcomingManeuvers.first?.instructionVariants.first ?? "-")")
+            }
             log("الموقع: \(loc.map { String(format: "%.5f, %.5f", $0.latitude, $0.longitude) } ?? "لا يوجد") · الإذن مسموح: \(env.location.isAuthorized)")
             if let c = mapViewController.debugCenter {
                 let d = loc.map { Int(GeoMath.distance($0, c)) }

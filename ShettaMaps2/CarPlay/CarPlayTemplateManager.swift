@@ -58,6 +58,9 @@ final class CarPlayTemplateManager: NSObject {
         env.location.setAutomotive(true)
         env.location.beginBackgroundUpdates(reason: "carplay")
         bind()
+        #if DEBUG
+        Self.debugCurrent = self
+        #endif
         // ملاحة بدأت على الهاتف قبل الاتصال: تظهر في السيارة فورًا
         guidance.sync(env.navigation.snapshot)
         updateBarButtons()
@@ -73,6 +76,8 @@ final class CarPlayTemplateManager: NSObject {
     }
 
     #if DEBUG
+    /// آخر مدير أنشأه اتصال CarPlay (للفحص الآلي: يكشف إن أُعيد الاتصال أثناء الفحص).
+    static weak var debugCurrent: CarPlayTemplateManager?
     private func debugOpen(_ screen: String) {
         switch screen {
         case "layers": showLayers()

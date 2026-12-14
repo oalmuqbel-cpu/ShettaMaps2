@@ -75,6 +75,10 @@ final class CarPlayGuidance {
     /// انتهت الملاحة (أو انقطعت السيارة): تُغلق الجلسة على شاشة السيارة فقط.
     func finish(cancelled: Bool = false) {
         guard let session else { return }
+        CarPlayConnectionMonitor.shared.log(cancelled ? "إغلاق جلسة الملاحة في السيارة (انقطاع)" : "انتهاء جلسة الملاحة في السيارة")
+        #if DEBUG
+        NSLog("CarPlayGuidance finish cancelled=%d", cancelled ? 1 : 0)
+        #endif
         if cancelled { session.cancelTrip() } else { session.finishTrip() }
         self.session = nil
         trip = nil
@@ -85,6 +89,9 @@ final class CarPlayGuidance {
 
     /// السائق ألغى من واجهة السيارة: الجلسة انتهت من جهة النظام.
     func systemCancelled() {
+        #if DEBUG
+        NSLog("CarPlayGuidance systemCancelled")
+        #endif
         session = nil
         trip = nil
         revision = nil
