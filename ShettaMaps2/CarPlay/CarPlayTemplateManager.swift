@@ -279,20 +279,29 @@ final class CarPlayTemplateManager: NSObject {
     }
 
     /// حساب الطرق بمهلة: لا تبقى المعاينة معلقة إذا تأخر الحساب أو تنزيل الطرق الترابية.
+    /// النتيجة الأولى (الطرق أو انتهاء المهلة) هي المعتمدة، ويُترك الحساب المتأخر ليكمل دون انتظاره.
     static func routes(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D,
                        timeout: TimeInterval) async -> Result<[RoadRoute], Error> {
-        await withTaskGroup(of: Result<[RoadRoute], Error>?.self) { group in
-            group.addTask {
-                do { return .success(try await RoadRoutingService.routes(from: from, to: to)) }
-                catch { return .failure(error) }
+        await withCheckedContinuation { continuation in
+            let once = FirstResult(continuation)
+            Task { @MainActor in
+                do { once.resume(.success(try await RoadRoutingService.routes(from: from, to: to))) }
+                catch { once.resume(.failure(error)) }
             }
-            group.addTask {
+            Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                return nil
+                once.resume(.failure(RoutingTimeout()))
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first ?? .failure(RoutingTimeout())
+        }
+    }
+
+    /// يمرر أول نتيجة فقط (كلا المصدرين على الطابور الرئيسي، فلا تزاحم بينهما).
+    private final class FirstResult {
+        private var continuation: CheckedContinuation<Result<[RoadRoute], Error>, Never>?
+        init(_ c: CheckedContinuation<Result<[RoadRoute], Error>, Never>) { continuation = c }
+        func resume(_ r: Result<[RoadRoute], Error>) {
+            continuation?.resume(returning: r)
+            continuation = nil
         }
     }
 
