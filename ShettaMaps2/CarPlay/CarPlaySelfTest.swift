@@ -6,7 +6,12 @@ import MapKit
 /// فحص آلي لواجهة CarPlay في المحاكي (نسخ التطوير فقط): يعاين وجهة، يبدأ الملاحة،
 /// ويسجل ما تعرضه شاشة السيارة مع صور للخريطة، في مجلد المستندات (CarPlaySelfTest).
 extension CarPlayTemplateManager {
+    private static var selfTestStarted = false
+
     func runSelfTest() {
+        // مرة واحدة لكل تشغيل: إعادة اتصال السيارة لا تعيد الفحص ولا تمسح تقريره
+        guard !Self.selfTestStarted else { return }
+        Self.selfTestStarted = true
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("CarPlaySelfTest", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
