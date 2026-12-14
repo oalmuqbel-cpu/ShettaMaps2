@@ -26,7 +26,7 @@ extension CarPlayTemplateManager {
     func push(_ title: String, _ sections: [CPListSection], empty: String = "لا توجد عناصر") -> CPListTemplate {
         let t = CPListTemplate(title: title, sections: capped(sections))
         t.emptyViewTitleVariants = [empty]
-        interfaceController.pushTemplate(t, animated: true, completion: nil)
+        interfaceController.pushTemplate(t, animated: true, completion: { _, _ in })
         return t
     }
 
@@ -91,7 +91,7 @@ extension CarPlayTemplateManager {
                                       image: symbol("arrow.uturn.backward.circle"))
                 item.handler = { [weak self] _, done in
                     self?.env.trips.returnToStart(of: trip)
-                    self?.interfaceController.popToRootTemplate(animated: true, completion: nil)
+                    self?.interfaceController.popToRootTemplate(animated: true, completion: { _, _ in })
                     done()
                 }
                 tripItems.append(item)
@@ -101,7 +101,7 @@ extension CarPlayTemplateManager {
                                       image: symbol("point.3.connected.trianglepath.dotted"))
                 item.handler = { [weak self] _, done in
                     self?.env.trips.navigateTrip(trip)
-                    self?.interfaceController.popToRootTemplate(animated: true, completion: nil)
+                    self?.interfaceController.popToRootTemplate(animated: true, completion: { _, _ in })
                     done()
                 }
                 tripItems.append(item)
@@ -224,7 +224,7 @@ extension CarPlayTemplateManager {
     func showSearch() {
         let t = CPSearchTemplate()
         t.delegate = self
-        interfaceController.pushTemplate(t, animated: true, completion: nil)
+        interfaceController.pushTemplate(t, animated: true, completion: { _, _ in })
     }
 
     func searchItems(_ text: String) -> [CPListItem] {
@@ -247,7 +247,7 @@ extension CarPlayTemplateManager {
     func showLayers() {
         let t = CPListTemplate(title: "الطبقات", sections: capped(layerSections()))
         layersTemplate = t
-        interfaceController.pushTemplate(t, animated: true, completion: nil)
+        interfaceController.pushTemplate(t, animated: true, completion: { _, _ in })
     }
 
     func reloadLayers() {
@@ -357,7 +357,7 @@ extension CarPlayTemplateManager {
 
     func showLandmarkKinds() {
         let t = CPListTemplate(title: "أنواع الأماكن", sections: kindSections())
-        interfaceController.pushTemplate(t, animated: true, completion: nil)
+        interfaceController.pushTemplate(t, animated: true, completion: { _, _ in })
         kindsTemplate = t
     }
 
@@ -393,7 +393,7 @@ extension CarPlayTemplateManager {
     func showMore() {
         let t = CPListTemplate(title: "المزيد", sections: capped(moreSections()))
         moreTemplate = t
-        interfaceController.pushTemplate(t, animated: true, completion: nil)
+        interfaceController.pushTemplate(t, animated: true, completion: { _, _ in })
         if let c = here { Task { [weak self] in await WeatherService.shared.refresh(at: c); self?.reloadMore() } }
     }
 
@@ -417,14 +417,14 @@ extension CarPlayTemplateManager {
         recordItem.handler = { [weak self] _, done in
             guard let self else { done(); return }
             if self.env.recorder.isActive { self.env.recorder.finish() } else { self.env.recorder.start(trip: self.env.trips.activeTrip) }
-            self.interfaceController.popToRootTemplate(animated: true, completion: nil)
+            self.interfaceController.popToRootTemplate(animated: true, completion: { _, _ in })
             done()
         }
         location.append(recordItem)
         if env.navigation.snapshot.isNavigating {
             let overview = CPListItem(text: "عرض المسار كاملًا", detailText: nil, image: symbol("point.topleft.down.to.point.bottomright.curvepath"))
             overview.handler = { [weak self] _, done in
-                self?.interfaceController.popToRootTemplate(animated: true, completion: nil)
+                self?.interfaceController.popToRootTemplate(animated: true, completion: { _, _ in })
                 self?.mapViewController.showWholeRoute()
                 done()
             }
@@ -502,7 +502,7 @@ extension CarPlayTemplateManager {
         ctx.insert(place)
         try? ctx.save()
         mapViewController.refreshOverlays(force: true)
-        interfaceController.popToRootTemplate(animated: true, completion: nil)
+        interfaceController.popToRootTemplate(animated: true, completion: { _, _ in })
         presentAlert(title: "تم حفظ الموقع", subtitle: CoordinateUtilities.shareString(loc.coordinate), duration: 4)
     }
 
@@ -521,7 +521,7 @@ extension CarPlayTemplateManager {
         let km = Int((GeoMath.distance(sw, CLLocationCoordinate2D(latitude: sw.latitude, longitude: ne.longitude)) / 1000).rounded())
         let go = CPAlertAction(title: "تنزيل", style: .default) { [weak self] _ in
             guard let self else { return }
-            self.interfaceController.dismissTemplate(animated: true, completion: nil)
+            self.interfaceController.dismissTemplate(animated: true, completion: { _, _ in })
             let name = "من السيارة \(Fmt.dateTime.string(from: Date()))"
             Task {
                 do {
@@ -534,20 +534,20 @@ extension CarPlayTemplateManager {
             }
         }
         let cancel = CPAlertAction(title: "إلغاء", style: .cancel) { [weak self] _ in
-            self?.interfaceController.dismissTemplate(animated: true, completion: nil)
+            self?.interfaceController.dismissTemplate(animated: true, completion: { _, _ in })
         }
         interfaceController.presentTemplate(CPAlertTemplate(titleVariants: ["تنزيل منطقة بعرض \(km) كم تقريبًا حول وسط الخريطة؟",
                                                                             "تنزيل المنطقة الظاهرة؟"],
-                                                            actions: [go, cancel]), animated: true, completion: nil)
+                                                            actions: [go, cancel]), animated: true, completion: { _, _ in })
     }
 
     /// تنبيه يظهر فوق أي قائمة مفتوحة.
     func presentListAlert(_ title: String, _ message: String) {
         let ok = CPAlertAction(title: "حسنًا", style: .cancel) { [weak self] _ in
-            self?.interfaceController.dismissTemplate(animated: true, completion: nil)
+            self?.interfaceController.dismissTemplate(animated: true, completion: { _, _ in })
         }
         interfaceController.presentTemplate(CPAlertTemplate(titleVariants: ["\(title): \(message)", title], actions: [ok]),
-                                            animated: true, completion: nil)
+                                            animated: true, completion: { _, _ in })
     }
 
     func showRegions() {
@@ -556,7 +556,7 @@ extension CarPlayTemplateManager {
         t.emptyViewTitleVariants = ["لا توجد خرائط منزلة"]
         t.emptyViewSubtitleVariants = ["اختر «تنزيل المنطقة الظاهرة» قبل الخروج من التغطية"]
         regionsTemplate = t
-        interfaceController.pushTemplate(t, animated: true, completion: nil)
+        interfaceController.pushTemplate(t, animated: true, completion: { _, _ in })
     }
 
     func reloadRegions() { regionsTemplate?.updateSections(capped(regionSections())) }
@@ -578,7 +578,7 @@ extension CarPlayTemplateManager {
                 self.env.offlineMaps.selectedTilesetID = nil
                 self.mapViewController.setEngine(.offline, force: true)
                 self.mapViewController.fit([sw, ne])
-                self.interfaceController.popToRootTemplate(animated: true, completion: nil)
+                self.interfaceController.popToRootTemplate(animated: true, completion: { _, _ in })
                 done()
             }
             return item
@@ -592,7 +592,7 @@ extension CarPlayTemplateManager {
                 self.env.offlineMaps.selectedTilesetID = id
                 self.mapViewController.setEngine(.offline, force: true)
                 self.mapViewController.fit([sw, ne])
-                self.interfaceController.popToRootTemplate(animated: true, completion: nil)
+                self.interfaceController.popToRootTemplate(animated: true, completion: { _, _ in })
                 done()
             }
             return item

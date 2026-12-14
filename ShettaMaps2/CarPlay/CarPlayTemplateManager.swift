@@ -54,7 +54,7 @@ final class CarPlayTemplateManager: NSObject {
         updateMapButtons()
         updateBarButtons()
 
-        interfaceController.setRootTemplate(mapTemplate, animated: false, completion: nil)
+        interfaceController.setRootTemplate(mapTemplate, animated: false, completion: { _, _ in })
         env.location.setAutomotive(true)
         env.location.beginBackgroundUpdates(reason: "carplay")
         bind()
@@ -234,17 +234,20 @@ final class CarPlayTemplateManager: NSObject {
     /// يعرض الوجهة فورًا مع زر «ابدأ». الخط المباشر متاح دائمًا، وطرق السيارة تُضاف حين يكتمل حسابها.
     /// أثناء ملاحة نشطة يطلب تأكيد تغيير الوجهة.
     func preview(_ w: Waypoint) {
-        interfaceController.popToRootTemplate(animated: true, completion: nil)
+        // الرجوع للخريطة فقط إن كانت هناك قائمة مفتوحة (الرجوع من الخريطة نفسها يُسقط التطبيق)
+        if interfaceController.templates.count > 1 {
+            interfaceController.popToRootTemplate(animated: true, completion: { _, _ in })
+        }
         if env.navigation.snapshot.isNavigating {
             let change = CPAlertAction(title: "تغيير الوجهة", style: .default) { [weak self] _ in
-                self?.interfaceController.dismissTemplate(animated: true, completion: nil)
+                self?.interfaceController.dismissTemplate(animated: true, completion: { _, _ in })
                 self?.env.navigation.navigate(to: w)
             }
             let cancel = CPAlertAction(title: "إلغاء", style: .cancel) { [weak self] _ in
-                self?.interfaceController.dismissTemplate(animated: true, completion: nil)
+                self?.interfaceController.dismissTemplate(animated: true, completion: { _, _ in })
             }
             interfaceController.presentTemplate(CPAlertTemplate(titleVariants: ["الملاحة إلى \(w.name)؟"], actions: [change, cancel]),
-                                                animated: true, completion: nil)
+                                                animated: true, completion: { _, _ in })
             return
         }
         previewTask?.cancel()
@@ -404,14 +407,14 @@ final class CarPlayTemplateManager: NSObject {
 
     func confirmEndNavigation() {
         let end = CPAlertAction(title: "إنهاء الملاحة", style: .destructive) { [weak self] _ in
-            self?.interfaceController.dismissTemplate(animated: true, completion: nil)
+            self?.interfaceController.dismissTemplate(animated: true, completion: { _, _ in })
             self?.env.navigation.stop()
         }
         let cancel = CPAlertAction(title: "متابعة", style: .cancel) { [weak self] _ in
-            self?.interfaceController.dismissTemplate(animated: true, completion: nil)
+            self?.interfaceController.dismissTemplate(animated: true, completion: { _, _ in })
         }
         interfaceController.presentTemplate(CPAlertTemplate(titleVariants: ["إنهاء الملاحة؟"], actions: [end, cancel]),
-                                            animated: true, completion: nil)
+                                            animated: true, completion: { _, _ in })
     }
 }
 
