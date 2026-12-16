@@ -99,6 +99,15 @@ final class AppEnvironment {
         recorder = rec
         trips = TripManager(context: finalContainer.mainContext, recorder: rec, navigation: nav, location: loc)
         nav.attach(location: loc)
+        // كل سبب لاستخدام الموقع في الخلفية يُتحقق منه مقابل الحالة الفعلية، فلا يبقى سبب منتهٍ شغالًا
+        loc.reasonIsActive = { [weak rec, weak nav] reason in
+            switch reason {
+            case "navigation": return nav?.snapshot.isNavigating ?? false
+            case "recording": return rec?.isActive ?? false
+            case "carplay": return CarPlayConnectionMonitor.shared.isConnected
+            default: return true
+            }
+        }
         seedIfNeeded()
         recorder.recoverUnfinishedTrackIfNeeded()
         NavigationVoice.shared.start()

@@ -79,6 +79,45 @@ final class LocationManager: NSObject, ObservableObject {
     /// أُوقف الموقع في الخلفية بسبب الوقوف الطويل؛ يعود تلقائيًا عند فتح التطبيق.
     private var idleSuspended = false
     nonisolated static let idleSuspendAfter: TimeInterval = 20 * 60
+    /// يتحقق هل السبب ما زال قائمًا فعلًا (الملاحة/التسجيل/CarPlay). يضبطه AppEnvironment.
+    var reasonIsActive: (@MainActor (String) -> Bool)?
+    /// الأسباب الحالية لاستخدام الموقع في الخلفية (لشاشة الإعدادات).
+    @Published private(set) var activeBackgroundReasons: [String] = []
+
+    /// يزيل الأسباب المنتهية، وفي الخلفية بلا أي سبب يوقف الموقع تمامًا.
+    func reconcileBackgroundReasons() {
+        if let check = reasonIsActive {
+            for r in backgroundReasons where !check(r) { endBackgroundUpdates(reason: r) }
+        }
+        if backgroundReasons.isEmpty, UIApplication.shared.applicationState == .background, isUpdating {
+            stopAll()
+        }
+    }
+
+    /// إيقاف استخدام الموقع في الخلفية يدويًا من الإعدادات؛ يبقى الموقع شغالًا ما دام التطبيق مفتوحًا.
+    func disableBackground() {
+        backgroundReasons.removeAll()
+        activeBackgroundReasons = []
+        backgroundSession?.invalidate()
+        backgroundSession = nil
+        manager.allowsBackgroundLocationUpdates = false
+        manager.showsBackgroundLocationIndicator = false
+        backgroundEnabled = false
+    }
+
+    /// إيقاف الموقع كليًا (في الخلفية بلا أي سبب).
+    func stopAll() {
+        backgroundReasons.removeAll()
+        activeBackgroundReasons = []
+        backgroundSession?.invalidate()
+        backgroundSession = nil
+        manager.allowsBackgroundLocationUpdates = false
+        manager.showsBackgroundLocationIndicator = false
+        backgroundEnabled = false
+        manager.stopUpdatingLocation()
+        manager.stopUpdatingHeading()
+        isUpdating = false
+    }
     private var lastKnownKey = "lastKnownLocation"
 
     var weakThreshold: Double {
@@ -105,10 +144,15 @@ final class LocationManager: NSObject, ObservableObject {
             // ننتظر اكتمال دوران الواجهة (أو عدمه عند قفل الدوران) ثم نقرأ اتجاهها الفعلي
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { MainActor.assumeIsolated { self?.updateHeadingOrientation() } }
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reconcileBackgroundReasons() }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.updateHeadingOrientation()
                 self?.resumeAfterIdleIfNeeded()
+                // أُوقف الموقع في الخلفية لعدم وجود سبب: يعود عند فتح التطبيق
+                if let self, !self.isUpdating { self.start() }
             }
         }
         applyBatteryMode()
@@ -202,6 +246,7 @@ final class LocationManager: NSObject, ObservableObject {
     /// يفعّل الاستمرار في الخلفية لسبب محدد (تسجيل، ملاحة، CarPlay). يعود للوضع العادي بعد زوال كل الأسباب.
     func beginBackgroundUpdates(reason: String) {
         backgroundReasons.insert(reason)
+        activeBackgroundReasons = backgroundReasons.sorted()
         if reason != "navigation" { idleSuspended = false }
         lastMovedAt = Date()
         guard isAuthorized else { return }
@@ -217,6 +262,7 @@ final class LocationManager: NSObject, ObservableObject {
 
     func endBackgroundUpdates(reason: String) {
         backgroundReasons.remove(reason)
+        activeBackgroundReasons = backgroundReasons.sorted()
         guard backgroundReasons.isEmpty else { return }
         backgroundSession?.invalidate()
         backgroundSession = nil
@@ -279,6 +325,7 @@ final class LocationManager: NSObject, ObservableObject {
                 lastMovedAt = Date()
             }
         }
+        if UIApplication.shared.applicationState == .background { reconcileBackgroundReasons() }
         suspendIfIdleInBackground()
     }
 

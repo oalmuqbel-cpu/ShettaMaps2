@@ -41,6 +41,10 @@ struct SettingsView: View {
                 }
                 Button("فتح إعدادات النظام") { location.openSystemSettings() }
                 NavigationLink("الأقمار الصناعية والاتصال") { SatelliteInfoView() }
+                LabeledContent("الموقع في الخلفية", value: backgroundUseText)
+                if !location.activeBackgroundReasons.isEmpty {
+                    Button("إيقاف الموقع في الخلفية الآن", role: .destructive) { location.disableBackground() }
+                }
             }
 
             Section {
@@ -186,6 +190,13 @@ struct SettingsView: View {
         case .notDetermined: return "لم يُحدد"
         @unknown default: return "غير معروف"
         }
+    }
+
+    /// سبب استخدام الموقع في الخلفية الآن (لا يُستخدم إلا أثناء ملاحة أو تسجيل مسار أو اتصال CarPlay).
+    private var backgroundUseText: String {
+        let names: [String: String] = ["navigation": "ملاحة نشطة", "recording": "تسجيل مسار", "carplay": "CarPlay"]
+        let list = location.activeBackgroundReasons.map { names[$0] ?? $0 }
+        return list.isEmpty ? "لا يُستخدم" : list.joined(separator: "، ")
     }
 
     private func makeBackup() {
