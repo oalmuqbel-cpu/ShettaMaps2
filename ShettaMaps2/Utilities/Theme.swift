@@ -7,13 +7,14 @@ enum Theme {
         UIColor { $0.userInterfaceStyle == .dark ? dark : light }
     }
 
-    static let desertOrangeUI = dynamic(light: UIColor(red: 0.851, green: 0.510, blue: 0.169, alpha: 1),
-                                        dark: UIColor(red: 0.945, green: 0.600, blue: 0.267, alpha: 1))
+    /// البني المحروق: أهدأ من البرتقالي السابق ويقرأ جيدًا فوق الرمل والأبيض.
+    static let desertOrangeUI = dynamic(light: UIColor(red: 0.659, green: 0.353, blue: 0.086, alpha: 1),
+                                        dark: UIColor(red: 0.851, green: 0.561, blue: 0.290, alpha: 1))
     static let brownUI = dynamic(light: UIColor(red: 0.420, green: 0.267, blue: 0.137, alpha: 1),
                                  dark: UIColor(red: 0.776, green: 0.584, blue: 0.408, alpha: 1))
     static let beigeUI = dynamic(light: UIColor(red: 0.965, green: 0.937, blue: 0.886, alpha: 1),
                                  dark: UIColor(red: 0.141, green: 0.110, blue: 0.086, alpha: 1))
-    static let sandUI = dynamic(light: UIColor(red: 0.937, green: 0.890, blue: 0.812, alpha: 1),
+    static let sandUI = dynamic(light: UIColor(red: 0.965, green: 0.914, blue: 0.847, alpha: 1),
                                 dark: UIColor(red: 0.220, green: 0.176, blue: 0.137, alpha: 1))
     /// خط طريق القيادة: أزرق مثل تطبيقات الملاحة المعروفة.
     static let routeUI = UIColor(red: 0.10, green: 0.45, blue: 0.95, alpha: 1)
@@ -47,9 +48,9 @@ enum DS {
     /// مقاس كل زر عائم ومعلومة جانبية (عرض العمود).
     static let control: CGFloat = 46
     /// زاوية الأزرار المربعة الناعمة ومجموعاتها.
-    static let controlRadius: CGFloat = 13
+    static let controlRadius: CGFloat = 16
     /// زاوية البطاقات.
-    static let cardRadius: CGFloat = 16
+    static let cardRadius: CGFloat = 20
     /// المسافات.
     static let xs: CGFloat = 4, s: CGFloat = 8, m: CGFloat = 12, l: CGFloat = 16
     /// أقصى عرض للبطاقات العلوية على الشاشات الكبيرة (الآيباد) حتى لا تمتد بلا داعٍ.
@@ -59,6 +60,8 @@ enum DS {
     static let iconFont = Font.system(size: 17, weight: .semibold)
     /// ظل واحد لكل العناصر العائمة.
     static let shadow = Color.black.opacity(0.14)
+    /// ارتفاع الشريط العلوي المدمج والأزرار الدائرية بجانبه.
+    static let pill: CGFloat = 52
 }
 
 /// بطاقة زجاجية للعناصر فوق الخريطة، مع دعم وضع التباين العالي للاستخدام تحت الشمس.
@@ -80,12 +83,31 @@ struct HUDCard: ViewModifier {
     }
 }
 
+/// خلفية الشرائط والأزرار الدائرية فوق الخريطة (كبسولة)، مع وضع التباين العالي.
+struct PillSurface<S: Shape>: ViewModifier {
+    @AppStorage(SettingsKeys.highContrast) private var highContrast = false
+    let shape: S
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if highContrast {
+                    shape.fill(Color(uiColor: .systemBackground)).overlay(shape.stroke(Color.primary, lineWidth: 2))
+                } else {
+                    shape.fill(.regularMaterial)
+                }
+            }
+            .shadow(color: highContrast ? .clear : DS.shadow, radius: 10, y: 3)
+    }
+}
+
 extension View {
     func hudCard(padding: CGFloat = 10) -> some View { modifier(HUDCard(padding: padding)) }
+    func pillSurface() -> some View { modifier(PillSurface(shape: Capsule())) }
+    func circleSurface() -> some View { modifier(PillSurface(shape: Circle())) }
 
     /// خلفية موحّدة للأزرار والمعلومات العائمة (مربع ناعم الزوايا).
-    func floatingSurface(active: Bool = false) -> some View {
-        background(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+    func floatingSurface(active: Bool = false, radius: CGFloat = DS.controlRadius) -> some View {
+        background(RoundedRectangle(cornerRadius: radius, style: .continuous)
             .fill(active ? AnyShapeStyle(Theme.desertOrange) : AnyShapeStyle(.regularMaterial)))
             .shadow(color: DS.shadow, radius: 6, y: 2)
     }
@@ -102,7 +124,7 @@ struct MapControlButton: View {
     var body: some View {
         Button(action: action) {
             MapControlGlyph(systemImage: systemImage, tint: tint, isActive: isActive)
-                .floatingSurface(active: isActive)
+                .floatingSurface(active: isActive, radius: DS.control / 2)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -153,8 +175,8 @@ struct MapControlGroup: View {
                 .accessibilityLabel(item.label)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-        .floatingSurface()
+        .clipShape(RoundedRectangle(cornerRadius: DS.control / 2, style: .continuous))
+        .floatingSurface(radius: DS.control / 2)
     }
 }
 
@@ -183,5 +205,36 @@ struct ActionTile: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+    }
+}
+
+/// زر دائري عائم (الطبقات، التصفية، البحث) مع نقطة تنبيه اختيارية.
+struct RoundMapButton: View {
+    let systemImage: String
+    let label: String
+    var size: CGFloat = DS.pill
+    var badge = false
+    var isActive = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(isActive ? Color.white : Theme.brown)
+                .frame(width: size, height: size)
+                .background { if isActive { Circle().fill(Theme.desertOrange) } }
+                .circleSurface()
+                .overlay(alignment: .topLeading) {
+                    if badge {
+                        Circle().fill(Theme.desertOrange).frame(width: 9, height: 9)
+                            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                            .offset(x: 9, y: 9)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }

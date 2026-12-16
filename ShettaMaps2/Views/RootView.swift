@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 /// يختار التخطيط: شريط تبويبات للآيفون، وتخطيط متعدد الأعمدة للآيباد.
 struct RootView: View {
@@ -31,7 +32,73 @@ struct RootView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// البحث موجود في شريط التبويبات (زر دائري بجانبه)، فلا يتكرر في الشريط العلوي للخريطة.
+    @Entry var searchInTabBar: Bool = false
+}
+
 struct PhoneRootView: View {
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            PhoneTabsView()
+        } else {
+            LegacyPhoneTabsView()
+        }
+    }
+}
+
+/// الجوال (iOS 18 وأحدث): شريط تبويبات عائم، والبحث زر دائري مستقل بجانبه.
+@available(iOS 18.0, *)
+private struct PhoneTabsView: View {
+    @EnvironmentObject private var router: AppRouter
+    @State private var searching = false
+
+    private enum Tag: Hashable { case section(AppSection), search }
+
+    private var selection: Binding<Tag> {
+        Binding(get: { searching ? .search : .section(router.selectedSection) },
+                set: { tag in
+                    switch tag {
+                    case .search: searching = true
+                    case .section(let s): searching = false; router.selectedSection = s
+                    }
+                })
+    }
+
+    var body: some View {
+        TabView(selection: selection) {
+            Tab(AppSection.map.title, systemImage: AppSection.map.icon, value: Tag.section(.map)) {
+                MapScreen().environment(\.searchInTabBar, true)
+            }
+            Tab("مواقعي", systemImage: AppSection.places.icon, value: Tag.section(.places)) {
+                NavigationStack { PlacesListView() }
+            }
+            Tab(AppSection.tracks.title, systemImage: AppSection.tracks.icon, value: Tag.section(.tracks)) {
+                NavigationStack { TracksListView() }
+            }
+            Tab(AppSection.trips.title, systemImage: AppSection.trips.icon, value: Tag.section(.trips)) {
+                NavigationStack { TripsListView() }
+            }
+            Tab(AppSection.settings.title, systemImage: AppSection.settings.icon, value: Tag.section(.settings)) {
+                NavigationStack { SettingsView() }
+            }
+            Tab("البحث", systemImage: "magnifyingglass", value: Tag.search, role: .search) {
+                NavigationStack {
+                    SearchView(onFinish: { searching = false })
+                }
+            }
+        }
+        // فتح البحث من داخل التطبيق (مثل «بحث شامل» من التصفية) ينقل إلى تبويب البحث
+        .onChange(of: router.mapSheet?.id) { _, id in
+            if id == MapSheet.search.id { router.mapSheet = nil; searching = true }
+        }
+        // الانتقال لقسم آخر من داخل التطبيق (عرض على الخريطة، استيراد مسار) يغلق البحث
+        .onReceive(router.$selectedSection.dropFirst()) { _ in searching = false }
+    }
+}
+
+/// iOS 17: شريط التبويبات التقليدي، والبحث من زر في الشريط العلوي للخريطة.
+private struct LegacyPhoneTabsView: View {
     @EnvironmentObject private var router: AppRouter
 
     var body: some View {
@@ -40,7 +107,7 @@ struct PhoneRootView: View {
                 .tabItem { Label(AppSection.map.title, systemImage: AppSection.map.icon) }
                 .tag(AppSection.map)
             NavigationStack { PlacesListView() }
-                .tabItem { Label(AppSection.places.title, systemImage: AppSection.places.icon) }
+                .tabItem { Label("مواقعي", systemImage: AppSection.places.icon) }
                 .tag(AppSection.places)
             NavigationStack { TracksListView() }
                 .tabItem { Label(AppSection.tracks.title, systemImage: AppSection.tracks.icon) }

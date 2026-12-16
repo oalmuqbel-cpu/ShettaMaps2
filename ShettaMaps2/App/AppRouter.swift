@@ -41,6 +41,7 @@ enum MapSheet: Identifiable {
     case weather
     case reviews(String, String)
     case reserve(String)
+    case placeDetail(UUID)
 
     var id: String {
         switch self {
@@ -58,6 +59,7 @@ enum MapSheet: Identifiable {
         case .weather: return "weather"
         case .reviews(let k, _): return "reviews-\(k)"
         case .reserve(let id): return "reserve-\(id)"
+        case .placeDetail(let id): return "place-\(id.uuidString)"
         }
     }
 }
@@ -75,6 +77,8 @@ final class AppRouter: ObservableObject {
     @Published var shownTrack: ShownTrack?
     @Published var incomingGPX: URL?
     @Published var plannerDraft = RoutePlannerDraft()
+    /// المسار الذي انتهى تسجيله للتو (يُعرض ملخصه فوق الخريطة).
+    @Published var finishedTrack: RecordedTrack?
 
     func showOnMap() {
         // على الآيباد الخريطة ظاهرة دائمًا في العمود الأيمن؛ على الآيفون ننتقل لتبويب الخريطة

@@ -16,6 +16,8 @@ struct SearchView: View {
     @Query private var places: [SavedPlace]
     @State private var selectedCommunity: CommunityPlace?
     @AppStorage(SettingsKeys.landmarkKinds) private var mapKindsRaw = ""
+    /// عند فتح البحث تبويبًا (لا ورقة): يُستدعى للرجوع إلى الخريطة.
+    var onFinish: (() -> Void)? = nil
 
     enum Scope: String, CaseIterable, Identifiable { case local, online; var id: String { rawValue } }
 
@@ -33,8 +35,9 @@ struct SearchView: View {
         var list = search.searchLocal(query, kind: kind, places: places, near: near)
         if kind != .saved {
             list += community.search(query, near: near).filter { kind == .all || $0.kind == kind }
-            if let near { list.sort { GeoMath.distance(near, $0.coordinate) < GeoMath.distance(near, $1.coordinate) } }
         }
+        // النتائج من الأقرب لموقعك
+        if let near { list.sort { GeoMath.distance(near, $0.coordinate) < GeoMath.distance(near, $1.coordinate) } }
         return Array(list.prefix(150))
     }
 
@@ -67,9 +70,15 @@ struct SearchView: View {
                         Text("القاعدة المضمنة مبنية من بيانات OpenStreetMap الموثقة، ولا يضيف التطبيق أي أسماء أو إحداثيات من عنده.")
                     }
                 }
-                Section(header: Text("النتائج (\(localResults.count))")) {
+                Section {
                     if localResults.isEmpty { Text("لا توجد نتائج").foregroundStyle(.secondary) }
                     ForEach(localResults) { r in resultRow(r) }
+                } header: {
+                    Text("النتائج (\(localResults.count))")
+                } footer: {
+                    if location.location != nil && !localResults.isEmpty {
+                        Text("النتائج مرتبة من الأقرب لموقعك، والاتجاه من موقعك إلى المكان.")
+                    }
                 }
             } else {
                 if !network.isOnline {
@@ -93,7 +102,9 @@ struct SearchView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedCommunity) { cp in NavigationStack { CommunityPlaceView(place: cp) } }
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("إغلاق") { dismiss() } }
+            if onFinish == nil {
+                ToolbarItem(placement: .cancellationAction) { Button("إغلاق") { dismiss() } }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("استيراد قاعدة أماكن (GeoJSON)") { importing = true }
@@ -116,37 +127,65 @@ struct SearchView: View {
     }
 
     private func resultRow(_ r: SearchResult) -> some View {
-        HStack {
-            Image(systemName: r.kind.icon).foregroundStyle(Theme.desertOrange).frame(width: 28)
-            VStack(alignment: .leading) {
-                Text(r.name).font(.body.weight(.medium))
-                if !r.subtitle.isEmpty { Text(r.subtitle).font(.caption).foregroundStyle(.secondary) }
+        HStack(spacing: 12) {
+            // مربع نوع المكان (لا توجد صور للأماكن في القاعدة، فلا نعرض صورًا غير حقيقية)
+            Image(systemName: r.kind.icon)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Theme.desertOrange)
+                .frame(width: 44, height: 44)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Theme.sand))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(r.name).font(.body.weight(.semibold)).lineLimit(1)
+                Text(r.subtitle.isEmpty ? r.kind.title : r.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 4)
             if let here = location.location?.coordinate {
-                Text(Fmt.distance(GeoMath.distance(here, r.coordinate))).font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(Fmt.distance(GeoMath.distance(here, r.coordinate)))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.desertOrange)
+                    Text(GeoMath.cardinalName(GeoMath.bearing(from: here, to: r.coordinate)))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
             }
             Menu {
                 Button { showOnMap(r) } label: {
                     Label("عرض على الخريطة", systemImage: "map")
                 }
-                Button { navigation.previewRoutes(to: r.waypoint); dismiss(); router.showOnMap() } label: {
+                Button { navigation.previewRoutes(to: r.waypoint); leave() } label: {
                     Label("ابدأ الملاحة", systemImage: "location.north.line.fill")
                 }
-                Button { router.plannerDraft.waypoints.append(r.waypoint); router.mapSheet = .routePlanner } label: {
+                Button { router.plannerDraft.waypoints.append(r.waypoint); openSheet(.routePlanner) } label: {
                     Label("إضافة إلى مخطط المسار", systemImage: "plus")
                 }
                 if r.source != .saved {
-                    Button { router.mapSheet = .savePlace(r.coordinate) } label: { Label("حفظ", systemImage: "mappin") }
+                    Button { openSheet(.savePlace(r.coordinate)) } label: { Label("حفظ", systemImage: "mappin") }
                 }
                 if r.source == .community, let cp = community.place(forResultID: r.id) {
                     Button { selectedCommunity = cp } label: { Label("التفاصيل والإبلاغ", systemImage: "info.circle") }
                 }
-            } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+            } label: {
+                Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(.secondary)
+                    .frame(width: 32, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("خيارات \(r.name)")
         }
         // الضغط على النتيجة يعرضها على الخريطة مع بطاقتها مباشرة
         .contentShape(Rectangle())
         .onTapGesture { showOnMap(r) }
+    }
+
+    /// الرجوع إلى الخريطة (إغلاق الورقة أو ترك تبويب البحث).
+    private func leave() {
+        dismiss()
+        onFinish?()
+        router.showOnMap()
+    }
+
+    /// فتح ورقة من أوراق الخريطة: في وضع التبويب ننتقل للخريطة أولًا ثم نفتحها.
+    private func openSheet(_ sheet: MapSheet) {
+        if onFinish == nil { router.mapSheet = sheet; return }
+        leave()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { router.mapSheet = sheet }
     }
 
     /// عرض النتيجة على الخريطة بعلامة وبطاقتها (الحفظ والملاحة)، فتبقى ظاهرة حتى تُغلق.
@@ -157,8 +196,7 @@ struct SearchView: View {
         mapManager.searchPin = r.source == .saved ? nil : pin
         mapManager.send(.focus(r.coordinate, spanMeters: 4000))
         mapManager.selectedPin = pin
-        dismiss()
-        router.showOnMap()
+        leave()
     }
 
     private func runOnline() async {

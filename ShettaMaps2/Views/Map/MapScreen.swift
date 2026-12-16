@@ -250,38 +250,24 @@ struct MapScreen: View {
 
     private var mainStack: some View {
         ZStack {
-            mapLayer.ignoresSafeArea(edges: [.top, .horizontal])
+            mapLayer.ignoresSafeArea()
 
             overlayColumn
 
-            if (showLandmarks || showCommunity || !dirtRoads.isEmpty) && !hasPlaceCard && navigation.preview == nil {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Text(dirtRoads.contains { $0.kind == .detected }
-                             ? "البيانات: © OpenStreetMap contributors، Microsoft Road Detections"
-                             : "البيانات: © OpenStreetMap contributors")
-                            .font(.system(size: 9))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.thinMaterial, in: Capsule())
-                            .environment(\.layoutDirection, .rightToLeft)
-                        Spacer()
-                    }
-                    .padding(.leading, 70)
-                    .padding(.bottom, 92)
-                }
-                .allowsHitTesting(false)
-            }
-
             if mapManager.isPickingPoint {
                 VStack {
-                    Text("اضغط على الخريطة لتحديد نقطة")
-                        .font(.callout.weight(.semibold))
-                        .hudCard()
-                        .padding(.top, 120)
+                    HStack(spacing: DS.m) {
+                        Image(systemName: "scope").foregroundStyle(Theme.desertOrange)
+                        Text("اضغط على الخريطة لتحديد نقطة").font(.callout.weight(.semibold))
+                        Button("إلغاء") { mapManager.isPickingPoint = false }
+                            .font(.callout.weight(.semibold))
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: DS.pill)
+                    .pillSurface()
+                    .padding(.top, 120)
                     Spacer()
                 }
-                .allowsHitTesting(false)
             }
         }
     }
@@ -291,6 +277,15 @@ struct MapScreen: View {
 
     /// قيادة على طريق محسوب: واجهة مثل تطبيقات الملاحة (لافتة المنعطف أعلى، وشريط الرحلة أسفل).
     private var onRoad: Bool { navigation.snapshot.isNavigating && navigation.snapshot.roadRoute != nil }
+
+    /// البحث في شريط التبويبات (الجوال بنظام iOS 18 وأحدث)؛ وإلا يظهر زر البحث في الشريط العلوي.
+    @Environment(\.searchInTabBar) private var searchInTabBar
+    @AppStorage("showPlaceFilterBar") private var showFilterBar = false
+
+    /// الوضع العادي: لا ملاحة ولا معاينة طريق ولا بطاقة مكان.
+    private var isIdleMap: Bool { !onRoad && navigation.preview == nil && !hasPlaceCard }
+
+    private var filterActive: Bool { !selectedKinds.isEmpty || !nameFilter.isEmpty }
 
     private var overlayColumn: some View {
         VStack(spacing: DS.s) {
@@ -309,9 +304,23 @@ struct MapScreen: View {
                         .buttonStyle(.plain)
                     }
                 } else if !onRoad {
-                    StatusHUD()
+                    StatusHUD {
+                        RoundMapButton(systemImage: "square.3.layers.3d", label: "الطبقات والأدوات") { showLayers = true }
+                        if showLandmarks && !navigation.snapshot.isNavigating && !mapManager.isPickingPoint && navigation.preview == nil {
+                            RoundMapButton(systemImage: "line.3.horizontal.decrease", label: "تصفية الأماكن على الخريطة",
+                                           badge: filterActive && !showFilterBar, isActive: showFilterBar) {
+                                withAnimation(.easeInOut(duration: 0.2)) { showFilterBar.toggle() }
+                                if !showFilterBar { filterFocused = false }
+                            }
+                        }
+                        if !searchInTabBar {
+                            RoundMapButton(systemImage: "magnifyingglass", label: "البحث") { router.mapSheet = .search }
+                        }
+                    }
                 }
-                if showLandmarks && !navigation.snapshot.isNavigating && !mapManager.isPickingPoint && navigation.preview == nil { placeFilterBar }
+                if showFilterBar && showLandmarks && !navigation.snapshot.isNavigating && !mapManager.isPickingPoint && navigation.preview == nil {
+                    placeFilterBar.transition(.move(edge: .top).combined(with: .opacity))
+                }
                 banners
                 // مفتاح ألوان التغطية أعلى الشاشة تحت الشريط، لا في وسط الخريطة
                 if showCoverage && !navigation.snapshot.isNavigating {
@@ -350,13 +359,20 @@ struct MapScreen: View {
                     RoadTripBar().frame(maxWidth: isWide ? DS.panelMaxWidth : .infinity)
                 } else if hasPlaceCard {
                     placeCard.frame(maxWidth: isWide ? DS.panelMaxWidth : .infinity)
-                } else {
-                    ActionBar(onRecordTap: toggleRecording).frame(maxWidth: isWide ? DS.actionBarMaxWidth : .infinity)
+                } else if showLandmarks || showCommunity || !dirtRoads.isEmpty {
+                    Text(dirtRoads.contains { $0.kind == .detected }
+                         ? "البيانات: © OpenStreetMap contributors، Microsoft Road Detections"
+                         : "البيانات: © OpenStreetMap contributors")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.thinMaterial, in: Capsule())
+                        .allowsHitTesting(false)
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: hasPlaceCard)
         }
-        .padding(.horizontal, DS.m)
+        .padding(.horizontal, DS.l)
         .padding(.bottom, DS.s)
         // ظهور لوحة المفاتيح أو إغلاق شاشة فوق الخريطة لا يحرك الأزرار من أماكنها
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -373,6 +389,12 @@ struct MapScreen: View {
                 // ننتظر إغلاق اللوحة قبل فتح شاشة أخرى
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { performLayersAction(action) }
             }
+        }
+        .sheet(item: $router.finishedTrack) { t in
+            NavigationStack {
+                TrackSummarySheet(track: t) { c in router.mapSheet = .savePlace(c) }
+            }
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $sendingLocation) {
             if let loc = location.location {
@@ -471,7 +493,9 @@ struct MapScreen: View {
         if let pin = mapManager.selectedPin {
             PlaceCard(title: pin.title, subtitle: pin.subtitle, detail: distanceText(to: pin.coordinate),
                       coordinateText: CoordinateUtilities.format(pin.coordinate, as: .decimal),
-                      primary: pinPrimaryActions(pin), more: pinMoreActions(pin)) {
+                      primary: pinPrimaryActions(pin), more: pinMoreActions(pin),
+                      insights: pin.kind == .reserve ? nil : AnyView(insights(for: pin)),
+                      insightsHeight: savedPlace(for: pin) != nil ? 300 : 216) {
                 if mapManager.searchPin?.id == pin.id { mapManager.searchPin = nil }
                 mapManager.selectedPin = nil
             }
@@ -495,8 +519,27 @@ struct MapScreen: View {
                         .init(id: "copy", title: "نسخ الإحداثيات", icon: "doc.on.doc") {
                             UIPasteboard.general.string = CoordinateUtilities.shareString(c); closePicked()
                         }
-                      ]) { closePicked() }
+                      ],
+                      insights: AnyView(PlaceInsightsView(coordinate: c))) { closePicked() }
         }
+    }
+
+    private func savedPlace(for pin: MapOverlaySet.Pin) -> SavedPlace? {
+        guard pin.id.hasPrefix("p-"), let id = UUID(uuidString: String(pin.id.dropFirst(2))) else { return nil }
+        return places.first { $0.id == id }
+    }
+
+    private func insights(for pin: MapOverlaySet.Pin) -> PlaceInsightsView {
+        let saved = savedPlace(for: pin)
+        // الأماكن من OpenStreetMap: الإبلاغ عن خطأ يفتح ملاحظة على الخريطة المفتوحة نفسها
+        let report: URL? = pin.id.hasPrefix("g-") && pin.id != "g-demo"
+            ? URL(string: String(format: "https://www.openstreetmap.org/note/new#map=17/%.5f/%.5f", pin.coordinate.latitude, pin.coordinate.longitude))
+            : nil
+        var open: (() -> Void)?
+        if let id = saved?.id {
+            open = { router.mapSheet = .placeDetail(id); mapManager.selectedPin = nil }
+        }
+        return PlaceInsightsView(coordinate: pin.coordinate, savedPlace: saved, reportURL: report, onOpenPlace: open)
     }
 
     private var hasPlaceCard: Bool { mapManager.selectedPin != nil || (showPickedOptions && mapManager.pickedCoordinate != nil) }
@@ -542,7 +585,7 @@ struct MapScreen: View {
             }
         }
         .confirmationDialog("إنهاء التسجيل؟", isPresented: $showStopRecordingConfirm, titleVisibility: .visible) {
-            Button("إنهاء وحفظ المسار") { recorder.finish() }
+            Button("إنهاء وحفظ المسار") { router.finishedTrack = recorder.finish() }
             Button("حذف التسجيل", role: .destructive) { recorder.discard() }
             Button("متابعة التسجيل", role: .cancel) {}
         }
@@ -586,23 +629,52 @@ struct MapScreen: View {
 
     // MARK: - أدوات الخريطة
 
-    /// العمود الأساسي: الطبقات، ثم التكبير والتصغير معًا، ثم موقعي وتحديد نقطة معًا (مثل خرائط Apple).
+    /// عمود الأدوات: موقعي والتكبير والتصغير في مجموعة واحدة، والشمال عند تدوير الخريطة، ثم زر الطوارئ.
     private var controls: some View {
-        VStack(spacing: DS.s) {
-            MapControlButton(systemImage: "square.3.layers.3d", label: "الطبقات والأدوات") { showLayers = true }
-            MapControlGroup(items: [
-                .init(id: "in", systemImage: "plus", label: "تكبير") { mapManager.send(.zoomIn) },
-                .init(id: "out", systemImage: "minus", label: "تصغير") { mapManager.send(.zoomOut) }
-            ])
-            MapControlGroup(items: [
-                // ضغطة: تتبع موقعي (الشمال للأعلى)، ضغطة ثانية: الخريطة باتجاهي، ثالثة: رجوع للشمال
-                .init(id: "me", systemImage: locateIcon, label: locateLabel,
-                      isActive: mapManager.followsUser) { cycleLocate() },
-                .init(id: "pick", systemImage: "scope", label: "تحديد نقطة من الخريطة",
-                      isActive: mapManager.isPickingPoint) { mapManager.isPickingPoint.toggle() }
-            ])
+        VStack(spacing: DS.m) {
+            if onRoad {
+                // أثناء القيادة يختفي الشريط العلوي، فتبقى الطبقات هنا
+                MapControlButton(systemImage: "square.3.layers.3d", label: "الطبقات والأدوات") { showLayers = true }
+            }
+            if navigation.snapshot.isNavigating {
+                MapControlButton(systemImage: voiceGuidance ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                                 label: voiceGuidance ? "كتم التعليمات الصوتية" : "تشغيل التعليمات الصوتية") {
+                    voiceGuidance.toggle()
+                    if !voiceGuidance { VoicePrompter.shared.stop() }
+                }
+            }
+            MapControlGroup(items: toolItems)
+            if isIdleMap {
+                Button { router.mapSheet = .emergency } label: {
+                    Text("SOS")
+                        .font(.system(size: 13, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color.red)
+                        .frame(width: DS.control, height: DS.control)
+                        .circleSurface()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("الطوارئ")
+            }
         }
         .padding(.bottom, DS.s)
+    }
+
+    private var toolItems: [MapControlGroup.Item] {
+        var items: [MapControlGroup.Item] = [
+            // ضغطة: تتبع موقعي (الشمال للأعلى)، ضغطة ثانية: الخريطة باتجاهي، ثالثة: رجوع للشمال
+            .init(id: "me", systemImage: locateIcon, label: locateLabel, isActive: mapManager.followsUser) { cycleLocate() },
+            .init(id: "in", systemImage: "plus", label: "تكبير") { mapManager.send(.zoomIn) },
+            .init(id: "out", systemImage: "minus", label: "تصغير") { mapManager.send(.zoomOut) }
+        ]
+        // مثل خرائط Apple: زر الشمال يظهر فقط إذا كانت الخريطة مدارة أو مائلة
+        let h = GeoMath.normalizeDegrees(mapManager.cameraHeading)
+        if min(h, 360 - h) > 1 || mapManager.is3D {
+            items.append(.init(id: "north", systemImage: "location.north.line", label: "توجيه الخريطة للشمال") {
+                mapManager.send(.resetNorth)
+                if mapManager.is3D { mapManager.send(.pitch(false)) }
+            })
+        }
+        return items
     }
 
     /// مسافة الكاميرا المقترحة أثناء القيادة حسب السرعة والمنعطف القادم.
@@ -649,9 +721,9 @@ struct MapScreen: View {
         return GeoMath.distance(c, r.coordinate) < 50_000
     }
 
-    /// العمود الثاني: المعلومات (الرياح والسرعة) بنفس عرض الأزرار، ثم أدوات العرض في مجموعة واحدة.
+    /// العمود الثاني: الرياح والسرعة، وتحتها زر «إضافة» في الوضع العادي.
     private var secondaryControls: some View {
-        VStack(spacing: DS.s) {
+        VStack(alignment: .leading, spacing: DS.m) {
             if showWind, let r = weather.report, isWeatherNearby(r) {
                 Button { router.mapSheet = .weather } label: { WindChip(now: r.now, mapHeading: mapManager.cameraHeading) }
                     .buttonStyle(.plain)
@@ -661,28 +733,8 @@ struct MapScreen: View {
                             limitNote: speedLimits.state.note)
                     .padding(.top, 12)
             }
-            MapControlGroup(items: [
-                .init(id: "3d", systemImage: "view.3d", text: mapManager.is3D ? "2D" : "3D",
-                      label: mapManager.is3D ? "عرض مسطح" : "عرض ثلاثي الأبعاد", isActive: mapManager.is3D) {
-                    mapManager.send(.pitch(!mapManager.is3D))
-                },
-                .init(id: "tracks", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
-                      label: showMyTracks ? "إخفاء مساراتي السابقة" : "عرض كل مساراتي السابقة", isActive: showMyTracks) {
-                    showMyTracks.toggle()
-                    if showMyTracks, !myTracks.isEmpty, mapManager.visibleRegion.map({ $0.span.latitudeDelta > 3 }) ?? true {
-                        // تقريب على مكان المسارات إن كانت الخريطة بعيدة
-                        let pts = myTracks.prefix(30).compactMap { $0.points.first?.coordinate }
-                        if !pts.isEmpty { mapManager.send(.fit(pts)) }
-                    }
-                },
-                .init(id: "north", systemImage: "location.north.line", label: "توجيه الخريطة للشمال") { mapManager.send(.resetNorth) }
-            ])
-            if navigation.snapshot.isNavigating {
-                MapControlButton(systemImage: voiceGuidance ? "speaker.wave.2.fill" : "speaker.slash.fill",
-                                 label: voiceGuidance ? "كتم التعليمات الصوتية" : "تشغيل التعليمات الصوتية") {
-                    voiceGuidance.toggle()
-                    if !voiceGuidance { VoicePrompter.shared.stop() }
-                }
+            if isIdleMap {
+                AddMenuButton(onRecord: toggleRecording, onPick: { mapManager.isPickingPoint = true })
             }
         }
         .padding(.bottom, DS.s)
@@ -941,6 +993,7 @@ struct MapScreen: View {
         case .emergency: router.mapSheet = .emergency
         case .sendLocation: sendLocation()
         case .reportCoverage: requestCoverageReport()
+        case .offlineMaps: router.mapSheet = .offlineMaps
         }
     }
 
@@ -1038,6 +1091,13 @@ struct MapScreen: View {
         case .reserve(let id):
             if let r = reservesService.reserve(id: id) {
                 NavigationStack { ReserveInfoView(reserve: r) }
+            }
+        case .placeDetail(let id):
+            if let p = places.first(where: { $0.id == id }) {
+                NavigationStack {
+                    PlaceDetailView(place: p)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("إغلاق") { router.mapSheet = nil } } }
+                }
             }
         }
     }

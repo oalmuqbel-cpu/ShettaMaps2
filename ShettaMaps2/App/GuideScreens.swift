@@ -38,6 +38,7 @@ enum GuideScreens {
         AppearanceController.shared.update()
         switch screen {
         case "map":
+            UserDefaults.standard.set(false, forKey: "showPlaceFilterBar")
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             mapManager.send(.focus(here, spanMeters: 40_000))
         case "record":
@@ -46,7 +47,23 @@ enum GuideScreens {
         case "places":
             seedPlaces(around: here)
             router.selectedSection = .places
+        case "summary":
+            // ملخص ما بعد التسجيل
+            let ctx = env.container.mainContext
+            let t = RecordedTrack(name: "مسار 16 ديسمبر")
+            t.points = demoTrackPoints(around: here, bearing: 40, legs: 2)
+            t.distanceMeters = 12_400
+            t.elapsedSeconds = 38 * 60
+            t.maxSpeed = 54 / 3.6
+            t.endedAt = Date()
+            t.isComplete = true
+            ctx.insert(t)
+            try? ctx.save()
+            mapManager.send(.focus(here, spanMeters: 12_000))
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            router.finishedTrack = t
         case "filter":
+            UserDefaults.standard.set(true, forKey: "showPlaceFilterBar")
             UserDefaults.standard.set("rawdah,valley", forKey: SettingsKeys.landmarkKinds)
             mapManager.send(.focus(here, spanMeters: 160_000))
         case "corruptstyle":

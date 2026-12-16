@@ -1,8 +1,9 @@
 import SwiftUI
 import CoreLocation
 
-/// لوحة الحالة العلوية: الإحداثيات، الدقة، البوصلة، الارتفاع، الاتصال، وتوفر الخرائط دون إنترنت.
-struct StatusHUD: View {
+/// لوحة الحالة العلوية: شريط مدمج فيه البوصلة والإحداثيات والدقة والارتفاع والاتجاه، وبجانبه أزرار إضافية (الطبقات والتصفية).
+/// تفاصيل القبلة تظهر تحته في بطاقة مستقلة عند الضغط على البوصلة.
+struct StatusHUD<Accessory: View>: View {
     @EnvironmentObject private var location: LocationManager
     @EnvironmentObject private var network: NetworkMonitor
     @EnvironmentObject private var offlineMaps: OfflineMapManager
@@ -10,90 +11,106 @@ struct StatusHUD: View {
     @AppStorage(SettingsKeys.coordinateFormat) private var formatRaw = CoordinateFormat.decimal.rawValue
     @State private var copied = false
     @EnvironmentObject private var mapManager: MapManager
+    @ViewBuilder var accessory: () -> Accessory
 
     private var format: CoordinateFormat { CoordinateFormat(rawValue: formatRaw) ?? .decimal }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.s) {
-            HStack(alignment: .center, spacing: DS.m) {
-                Button { withAnimation(.easeInOut(duration: 0.2)) { mapManager.showQibla.toggle() } } label: {
-                    // القرص مرسوم بمقاس ٥٤ ثم يُصغَّر لمقاس الأزرار الموحد
-                    CompassDial(heading: location.currentHeadingDegrees, qibla: qiblaBearing)
-                        .frame(width: 54, height: 54)
-                        .scaleEffect(DS.control / 54)
-                        .frame(width: DS.control, height: DS.control)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("اضغط لعرض اتجاه القبلة")
-
-                VStack(alignment: .leading, spacing: 3) {
-                    if let loc = location.location {
-                        Text(CoordinateUtilities.format(loc.coordinate, as: format))
-                            .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                            .environment(\.layoutDirection, .leftToRight)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                            .onTapGesture { cycleFormat() }
-                            .onLongPressGesture {
-                                UIPasteboard.general.string = CoordinateUtilities.shareString(loc.coordinate)
-                                copied = true
-                            }
-                            .accessibilityHint("اضغط لتغيير الصيغة، واضغط مطولًا للنسخ")
-                        HStack(spacing: DS.m) {
-                            Label(Fmt.accuracy(loc.horizontalAccuracy), systemImage: "scope")
-                                .foregroundStyle(Theme.accuracyColor(loc.horizontalAccuracy))
-                            Label(Fmt.altitude(loc.verticalAccuracy >= 0 ? loc.altitude : nil), systemImage: "mountain.2")
-                            if let h = location.currentHeadingDegrees {
-                                Label(Fmt.bearing(h), systemImage: "location.north")
-                            }
-                        }
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .labelStyle(.titleAndIcon)
-                        .lineLimit(1)
-                    } else if let last = location.lastKnownCoordinate {
-                        Text("آخر موقع معروف: " + CoordinateUtilities.format(last.0, as: .decimal))
-                            .font(.footnote)
-                        Text(Fmt.dateTime.string(from: last.1)).font(.caption2).foregroundStyle(.secondary)
-                    } else {
-                        Text("جارٍ تحديد الموقع…").font(.footnote)
-                    }
-                }
-                Spacer(minLength: 0)
-                // حالة الاتصال والخريطة: أيقونات صغيرة بدل نصوص، والتفاصيل لقارئ الشاشة
-                VStack(spacing: 6) {
-                    statusIcon(network.isOnline ? "wifi" : "wifi.slash", color: network.isOnline ? .green : .orange,
-                               label: network.isOnline ? "متصل بالإنترنت" : "دون اتصال")
-                    if let c = location.location?.coordinate {
-                        let covered = offlineMaps.hasOfflineCoverage(at: c)
-                        statusIcon(covered ? "map.fill" : "map", color: covered ? .green : .secondary,
-                                   label: covered ? "الخريطة محملة لهذه المنطقة" : "الخريطة غير محملة لهذه المنطقة")
-                    }
-                    if carPlay.isConnected {
-                        statusIcon("car.fill", color: Theme.desertOrange, label: "متصل بـ CarPlay")
-                    }
-                }
+            HStack(spacing: DS.s) {
+                pill
+                accessory()
             }
             if mapManager.showQibla, let q = qiblaInfo {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: DS.s) {
-                        KaabaMark().frame(width: 12, height: 12)
-                        Text("القبلة \(Fmt.bearing(q.bearing))").font(.footnote.weight(.semibold))
-                        Text("· مكة المكرمة على بعد \(Fmt.distance(q.distance))").font(.footnote).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
+                qiblaCard(q)
+            }
+        }
+        .alert("تم نسخ الإحداثيات", isPresented: $copied) { Button("حسنًا", role: .cancel) {} }
+    }
+
+    private var pill: some View {
+        HStack(spacing: 10) {
+            Button { withAnimation(.easeInOut(duration: 0.2)) { mapManager.showQibla.toggle() } } label: {
+                // القرص مرسوم بمقاس ٥٤ ثم يُصغَّر لمقاس الشريط
+                CompassDial(heading: location.currentHeadingDegrees, qibla: qiblaBearing)
+                    .frame(width: 54, height: 54)
+                    .scaleEffect(36.0 / 54)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("اضغط لعرض اتجاه القبلة")
+
+            VStack(alignment: .leading, spacing: 1) {
+                if let loc = location.location {
+                    Text(CoordinateUtilities.format(loc.coordinate, as: format))
+                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        .environment(\.layoutDirection, .leftToRight)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.55)
+                        .onTapGesture { cycleFormat() }
+                        .onLongPressGesture {
+                            UIPasteboard.general.string = CoordinateUtilities.shareString(loc.coordinate)
+                            copied = true
+                        }
+                        .accessibilityHint("اضغط لتغيير الصيغة، واضغط مطولًا للنسخ")
+                    HStack(spacing: 4) {
+                        Text(Fmt.accuracy(loc.horizontalAccuracy))
+                            .foregroundStyle(Theme.accuracyColor(loc.horizontalAccuracy))
+                        Text("·")
+                        Text(Fmt.altitude(loc.verticalAccuracy >= 0 ? loc.altitude : nil))
+                        if let h = location.currentHeadingDegrees {
+                            Text("·")
+                            Text(Fmt.bearing(h))
+                        }
                     }
-                    Text("الخط الأخضر على الخريطة يمتد من موقعك إلى الكعبة المشرفة، ولا يعتمد على بوصلة الجوال. قارنه بالشوارع والمعالم.")
-                        .font(.caption2).foregroundStyle(.secondary)
-                    if let warn = compassWarning {
-                        Label(warn, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption2.weight(.semibold)).foregroundStyle(.orange)
-                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                } else if let last = location.lastKnownCoordinate {
+                    Text("آخر موقع معروف").font(.caption.weight(.semibold))
+                    Text(CoordinateUtilities.format(last.0, as: .decimal) + " · " + Fmt.time.string(from: last.1))
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                } else {
+                    Text("جارٍ تحديد الموقع…").font(.footnote)
                 }
-                .transition(.opacity)
+            }
+            Spacer(minLength: 0)
+            // حالة الاتصال والخريطة: أيقونات صغيرة، والتفاصيل لقارئ الشاشة
+            HStack(spacing: 2) {
+                if !network.isOnline {
+                    statusIcon("wifi.slash", color: .orange, label: "دون اتصال")
+                }
+                if let c = location.location?.coordinate, offlineMaps.hasOfflineCoverage(at: c) {
+                    statusIcon("map.fill", color: .green, label: "الخريطة محملة لهذه المنطقة")
+                }
+                if carPlay.isConnected {
+                    statusIcon("car.fill", color: Theme.desertOrange, label: "متصل بـ CarPlay")
+                }
+            }
+        }
+        .padding(.leading, 6).padding(.trailing, 12)
+        .frame(height: DS.pill)
+        .pillSurface()
+    }
+
+    private func qiblaCard(_ q: (bearing: Double, distance: Double)) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: DS.s) {
+                KaabaMark().frame(width: 12, height: 12)
+                Text("القبلة \(Fmt.bearing(q.bearing))").font(.footnote.weight(.semibold))
+                Text("· مكة المكرمة على بعد \(Fmt.distance(q.distance))").font(.footnote).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            Text("الخط الأخضر على الخريطة يمتد من موقعك إلى الكعبة المشرفة، ولا يعتمد على بوصلة الجوال. قارنه بالشوارع والمعالم.")
+                .font(.caption2).foregroundStyle(.secondary)
+            if let warn = compassWarning {
+                Label(warn, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2.weight(.semibold)).foregroundStyle(.orange)
             }
         }
         .hudCard()
-        .alert("تم نسخ الإحداثيات", isPresented: $copied) { Button("حسنًا", role: .cancel) {} }
+        .transition(.opacity)
     }
 
     /// تنبيه عند ضعف دقة البوصلة: الإبرة وعلامة الكعبة على القرص تعتمدان عليها.
@@ -118,7 +135,7 @@ struct StatusHUD: View {
         Image(systemName: name)
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(color)
-            .frame(width: 22, height: 18)
+            .frame(width: 20, height: 18)
             .accessibilityLabel(label)
     }
 
@@ -378,47 +395,42 @@ struct RecordingPanel: View {
     }
 }
 
-/// الشريط السفلي للإجراءات الرئيسية.
-struct ActionBar: View {
+/// زر «إضافة» العائم: حفظ الموقع، تسجيل مسار، تحديد نقطة، إدخال إحداثيات، مخطط المسار، والخرائط دون إنترنت.
+struct AddMenuButton: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var location: LocationManager
     @EnvironmentObject private var recorder: RouteRecordingManager
-    let onRecordTap: () -> Void
+    let onRecord: () -> Void
+    let onPick: () -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
-            ActionTile(systemImage: "mappin.and.ellipse", title: "حفظ الموقع") {
-                if let c = location.location?.coordinate { router.mapSheet = .savePlace(c) }
+        Menu {
+            Button {
+                if let c = location.location?.coordinate { router.mapSheet = .savePlace(c) } else { location.requestWhenInUse() }
+            } label: { Label("حفظ موقعي الحالي", systemImage: "mappin.and.ellipse") }
+            if !recorder.isActive {
+                Button(action: onRecord) { Label("تسجيل مسار", systemImage: "record.circle") }
             }
-            .disabled(location.location == nil)
-            ActionTile(systemImage: recordIcon, title: recordTitle, tint: recorder.isActive ? .red : Theme.desertOrange,
-                       action: onRecordTap)
-            ActionTile(systemImage: "magnifyingglass", title: "البحث") { router.mapSheet = .search }
-            ActionTile(systemImage: "number", title: "الإحداثيات") { router.mapSheet = .coordinates }
-            ActionTile(systemImage: "arrow.down.circle", title: "الخرائط") { router.mapSheet = .offlineMaps }
-            ActionTile(systemImage: "clock.arrow.circlepath", title: "الرحلات") { router.mapSheet = .trips }
+            Button(action: onPick) { Label("تحديد نقطة من الخريطة", systemImage: "scope") }
+            Button { router.mapSheet = .coordinates } label: { Label("إدخال إحداثيات", systemImage: "number") }
+            Button { router.mapSheet = .routePlanner } label: { Label("مخطط المسار", systemImage: "point.3.connected.trianglepath.dotted") }
+            Button { router.mapSheet = .offlineMaps } label: { Label("الخرائط دون إنترنت", systemImage: "arrow.down.circle") }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "plus").font(.system(size: 18, weight: .bold))
+                Text("إضافة").font(.system(size: 16, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 20)
+            .frame(height: DS.pill)
+            .background(Capsule().fill(Theme.desertOrange))
+            .shadow(color: Theme.desertOrange.opacity(0.35), radius: 10, y: 4)
+            .contentShape(Capsule())
         }
-        .padding(.vertical, 6)
-        .hudCard()
-    }
-
-    private var recordIcon: String {
-        switch recorder.state {
-        case .idle: return "record.circle"
-        case .recording: return "pause.circle"
-        case .paused: return "play.circle"
-        }
-    }
-
-    private var recordTitle: String {
-        switch recorder.state {
-        case .idle: return "تسجيل مسار"
-        case .recording: return "إيقاف مؤقت"
-        case .paused: return "استئناف"
-        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("إضافة: حفظ موقع أو تسجيل مسار")
     }
 }
-
 
 /// سرعتك الحالية بالكيلومتر في الساعة مع لوحة حد السرعة إن عُرف؛ تصير حمراء عند التجاوز.
 struct SpeedBubble: View {
@@ -509,13 +521,18 @@ struct PlaceCard: View {
     let coordinateText: String
     let primary: [Action]
     var more: [Action] = []
+    /// تفاصيل إضافية تحت الأزرار (الطقس والقمر والارتفاع...)، قابلة للتمرير حتى لا تغطي الخريطة كلها.
+    var insights: AnyView? = nil
+    var insightsHeight: CGFloat = 216
     let onClose: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.m) {
+            Capsule().fill(Color.secondary.opacity(0.3)).frame(width: 36, height: 4)
+                .frame(maxWidth: .infinity).accessibilityHidden(true)
             HStack(alignment: .top, spacing: DS.s) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline).lineLimit(2)
+                    Text(title).font(.title3.weight(.bold)).lineLimit(2)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -568,6 +585,11 @@ struct PlaceCard: View {
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.sand))
                     }
                 }
+            }
+            if let insights {
+                ScrollView(.vertical, showsIndicators: false) { insights }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: insightsHeight)
             }
         }
         .hudCard(padding: DS.m)

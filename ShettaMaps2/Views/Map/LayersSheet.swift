@@ -56,6 +56,8 @@ struct LayersSheet: View {
                             if showDirtRoads { row("طرق مرصودة من الأقمار الصناعية", "globe.asia.australia", $showDetectedRoads, indent: true) }
                             row("مساراتي السابقة", "point.topleft.down.to.point.bottomright.curvepath", $showMyTracks)
                             row("المحميات", "leaf", $showReserves)
+                            row("عرض ثلاثي الأبعاد", "view.3d", Binding(get: { mapManager.is3D },
+                                                                       set: { mapManager.send(.pitch($0)) }))
                         }
                         .card()
                     }
@@ -73,6 +75,7 @@ struct LayersSheet: View {
 
                     section("أدوات") {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                            tool("الخرائط دون إنترنت", "arrow.down.circle", .offlineMaps)
                             tool("الطقس", "cloud.sun", .weather)
                             tool("أقرب محطة وقود", "fuelpump", .fuel)
                             tool(safeTripActive ? "الرحلة الآمنة (مفعلة)" : "الرحلة الآمنة", "shield.lefthalf.filled", .safeTrip,
@@ -133,7 +136,7 @@ struct LayersSheet: View {
 }
 
 enum LayersAction {
-    case weather, fuel, safeTrip, following, convoy, emergency, sendLocation, reportCoverage
+    case weather, fuel, safeTrip, following, convoy, emergency, sendLocation, reportCoverage, offlineMaps
 }
 
 private extension View {
