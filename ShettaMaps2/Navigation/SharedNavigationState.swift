@@ -174,6 +174,7 @@ final class SharedNavigationState: ObservableObject {
 
     func stop() {
         routingTask?.cancel()
+        arrivalTask?.cancel()
         let rev = snapshot.planRevision + 1
         snapshot = NavigationSnapshot()
         snapshot.planRevision = rev
@@ -219,6 +220,7 @@ final class SharedNavigationState: ObservableObject {
         if NavigationEngine.hasArrived(p, accuracy: loc.horizontalAccuracy) {
             if p.isFinalTarget {
                 snapshot.progress = p
+                if snapshot.status != .arrived { scheduleArrivalEnd() }
                 snapshot.status = .arrived
                 snapshot.instruction = "وصلت إلى \(p.target.name)"
                 return
@@ -343,10 +345,33 @@ final class SharedNavigationState: ObservableObject {
 
     // MARK: - الاستمرارية بعد إعادة التشغيل
 
-    private struct Persisted: Codable { var plan: NavigationPlan; var targetIndex: Int }
+    private struct Persisted: Codable { var plan: NavigationPlan; var targetIndex: Int; var savedAt: Date? }
+
+    /// بعد الوصول للوجهة النهائية تنتهي الملاحة تلقائيًا بعد دقيقتين (ما لم يبتعد المستخدم ويرجع الإرشاد)،
+    /// حتى لا يبقى التطبيق يستخدم الموقع في الخلفية بعد انتهاء المشوار.
+    nonisolated static let arrivalEndDelay: TimeInterval = 120
+    /// الملاحة المحفوظة لا تُستعاد إذا مر عليها أكثر من ٦ ساعات (مشوار انتهى ولم يُضغط «إنهاء»).
+    nonisolated static let restoreMaxAge: TimeInterval = 6 * 3600
+
+    private var arrivalTask: Task<Void, Never>?
+
+    private func scheduleArrivalEnd() {
+        arrivalTask?.cancel()
+        let rev = snapshot.planRevision
+        arrivalTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.arrivalEndDelay))
+            guard let self, !Task.isCancelled, self.snapshot.planRevision == rev, self.snapshot.status == .arrived else { return }
+            self.stop()
+        }
+    }
+
+    nonisolated static func shouldRestore(savedAt: Date?, now: Date = Date()) -> Bool {
+        guard let savedAt else { return false }
+        return now.timeIntervalSince(savedAt) < restoreMaxAge
+    }
 
     private func persist(_ plan: NavigationPlan, targetIndex: Int) {
-        if let data = try? JSONEncoder().encode(Persisted(plan: plan, targetIndex: targetIndex)) {
+        if let data = try? JSONEncoder().encode(Persisted(plan: plan, targetIndex: targetIndex, savedAt: Date())) {
             UserDefaults.standard.set(data, forKey: storeKey)
         }
     }
@@ -360,6 +385,10 @@ final class SharedNavigationState: ObservableObject {
     private func restorePersistedPlan() {
         guard let data = UserDefaults.standard.data(forKey: storeKey),
               let p = try? JSONDecoder().decode(Persisted.self, from: data) else { return }
+        guard Self.shouldRestore(savedAt: p.savedAt) else {
+            UserDefaults.standard.removeObject(forKey: storeKey)
+            return
+        }
         var s = NavigationSnapshot()
         s.status = .active
         s.plan = p.plan

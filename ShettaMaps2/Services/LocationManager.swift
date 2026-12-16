@@ -73,6 +73,12 @@ final class LocationManager: NSObject, ObservableObject {
     private let manager = CLLocationManager()
     private var backgroundSession: CLBackgroundActivitySession?
     private var backgroundReasons = Set<String>()
+    /// آخر مرة تحرك فيها الجهاز أكثر من ١٥٠ م (لإيقاف الموقع في الخلفية عند الوقوف الطويل أثناء ملاحة فقط).
+    private var moveAnchor: CLLocation?
+    private var lastMovedAt = Date()
+    /// أُوقف الموقع في الخلفية بسبب الوقوف الطويل؛ يعود تلقائيًا عند فتح التطبيق.
+    private var idleSuspended = false
+    nonisolated static let idleSuspendAfter: TimeInterval = 20 * 60
     private var lastKnownKey = "lastKnownLocation"
 
     var weakThreshold: Double {
@@ -100,7 +106,10 @@ final class LocationManager: NSObject, ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { MainActor.assumeIsolated { self?.updateHeadingOrientation() } }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateHeadingOrientation() }
+            MainActor.assumeIsolated {
+                self?.updateHeadingOrientation()
+                self?.resumeAfterIdleIfNeeded()
+            }
         }
         applyBatteryMode()
     }
@@ -193,6 +202,8 @@ final class LocationManager: NSObject, ObservableObject {
     /// يفعّل الاستمرار في الخلفية لسبب محدد (تسجيل، ملاحة، CarPlay). يعود للوضع العادي بعد زوال كل الأسباب.
     func beginBackgroundUpdates(reason: String) {
         backgroundReasons.insert(reason)
+        if reason != "navigation" { idleSuspended = false }
+        lastMovedAt = Date()
         guard isAuthorized else { return }
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = true
@@ -263,7 +274,41 @@ final class LocationManager: NSObject, ObservableObject {
             lastError = nil
             persistLastKnown(loc)
             locationPublisher.send(loc)
+            if moveAnchor.map({ loc.distance(from: $0) > 150 }) ?? true {
+                moveAnchor = loc
+                lastMovedAt = Date()
+            }
         }
+        suspendIfIdleInBackground()
+    }
+
+    /// أسباب يكفي فيها الوقوف الطويل لإيقاف الموقع في الخلفية (الملاحة فقط). التسجيل وCarPlay لا يوقفان.
+    nonisolated static func canIdleSuspend(reasons: Set<String>, stationaryFor: TimeInterval) -> Bool {
+        !reasons.isEmpty && reasons.isSubset(of: ["navigation"]) && stationaryFor >= idleSuspendAfter
+    }
+
+    /// في الخلفية وأثناء ملاحة فقط: إذا لم يتحرك الجهاز ٢٠ دقيقة نوقف الموقع حتى يُفتح التطبيق مرة أخرى.
+    private func suspendIfIdleInBackground() {
+        guard !idleSuspended, backgroundEnabled, UIApplication.shared.applicationState == .background,
+              Self.canIdleSuspend(reasons: backgroundReasons, stationaryFor: Date().timeIntervalSince(lastMovedAt)) else { return }
+        idleSuspended = true
+        backgroundSession?.invalidate()
+        backgroundSession = nil
+        manager.allowsBackgroundLocationUpdates = false
+        manager.showsBackgroundLocationIndicator = false
+        backgroundEnabled = false
+        manager.stopUpdatingLocation()
+        manager.stopUpdatingHeading()
+        isUpdating = false
+    }
+
+    private func resumeAfterIdleIfNeeded() {
+        guard idleSuspended else { return }
+        idleSuspended = false
+        lastMovedAt = Date()
+        moveAnchor = nil
+        if let any = backgroundReasons.first { beginBackgroundUpdates(reason: any) }
+        start()
     }
 
     fileprivate func handle(error: Error) {
