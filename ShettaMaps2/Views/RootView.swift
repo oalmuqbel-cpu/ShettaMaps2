@@ -79,9 +79,6 @@ private struct PhoneTabsView: View {
             Tab(AppSection.trips.title, systemImage: AppSection.trips.icon, value: Tag.section(.trips)) {
                 NavigationStack { TripsListView() }
             }
-            Tab(AppSection.settings.title, systemImage: AppSection.settings.icon, value: Tag.section(.settings)) {
-                NavigationStack { SettingsView() }
-            }
             Tab("البحث", systemImage: "magnifyingglass", value: Tag.search, role: .search) {
                 NavigationStack {
                     SearchView(onFinish: { searching = false })
@@ -94,6 +91,10 @@ private struct PhoneTabsView: View {
         }
         // الانتقال لقسم آخر من داخل التطبيق (عرض على الخريطة، استيراد مسار) يغلق البحث
         .onReceive(router.$selectedSection.dropFirst()) { _ in searching = false }
+        // الإعدادات ليست تبويبًا في الجوال (أربعة تبويبات والبحث): تُفتح ورقةً فوق الخريطة
+        .onChange(of: router.selectedSection) { _, s in
+            if s == .settings { router.selectedSection = .map; router.mapSheet = .settings }
+        }
     }
 }
 

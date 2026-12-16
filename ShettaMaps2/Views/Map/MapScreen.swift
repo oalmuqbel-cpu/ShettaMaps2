@@ -994,6 +994,7 @@ struct MapScreen: View {
         case .sendLocation: sendLocation()
         case .reportCoverage: requestCoverageReport()
         case .offlineMaps: router.mapSheet = .offlineMaps
+        case .settings: router.mapSheet = .settings
         }
     }
 
@@ -1091,6 +1092,11 @@ struct MapScreen: View {
         case .reserve(let id):
             if let r = reservesService.reserve(id: id) {
                 NavigationStack { ReserveInfoView(reserve: r) }
+            }
+        case .settings:
+            NavigationStack {
+                SettingsView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("إغلاق") { router.mapSheet = nil } } }
             }
         case .placeDetail(let id):
             if let p = places.first(where: { $0.id == id }) {

@@ -85,6 +85,7 @@ struct LayersSheet: View {
                             tool("الطوارئ وإنجاد", "sos", .emergency, tint: .red)
                             tool("إرسال موقعي برسالة", "message", .sendLocation)
                             tool("بلّغ عن الشبكة هنا", "exclamationmark.bubble", .reportCoverage)
+                            tool("الإعدادات", "gearshape", .settings)
                         }
                     }
                 }
@@ -136,7 +137,7 @@ struct LayersSheet: View {
 }
 
 enum LayersAction {
-    case weather, fuel, safeTrip, following, convoy, emergency, sendLocation, reportCoverage, offlineMaps
+    case weather, fuel, safeTrip, following, convoy, emergency, sendLocation, reportCoverage, offlineMaps, settings
 }
 
 private extension View {

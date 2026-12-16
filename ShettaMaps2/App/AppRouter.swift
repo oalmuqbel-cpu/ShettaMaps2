@@ -42,6 +42,7 @@ enum MapSheet: Identifiable {
     case reviews(String, String)
     case reserve(String)
     case placeDetail(UUID)
+    case settings
 
     var id: String {
         switch self {
@@ -60,6 +61,7 @@ enum MapSheet: Identifiable {
         case .reviews(let k, _): return "reviews-\(k)"
         case .reserve(let id): return "reserve-\(id)"
         case .placeDetail(let id): return "place-\(id.uuidString)"
+        case .settings: return "settings"
         }
     }
 }
