@@ -1,3 +1,4 @@
+import UIKit
 import Combine
 import Foundation
 import SwiftData
@@ -104,7 +105,12 @@ final class AppEnvironment {
             switch reason {
             case "navigation": return nav?.snapshot.isNavigating ?? false
             case "recording": return rec?.isActive ?? false
-            case "carplay": return CarPlayConnectionMonitor.shared.isConnected
+            case "carplay":
+                // نتحقق من وجود مشهد CarPlay فعليًا، لا من آخر حدث وصل (قد لا يصل حدث الانقطاع عند فصل السلك)
+                let scene = UIApplication.shared.connectedScenes.contains {
+                    $0.session.role == .carTemplateApplication && $0.activationState != .unattached
+                }
+                return scene
             default: return true
             }
         }
