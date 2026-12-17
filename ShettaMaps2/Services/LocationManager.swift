@@ -72,51 +72,64 @@ final class LocationManager: NSObject, ObservableObject {
 
     private let manager = CLLocationManager()
     private var backgroundSession: CLBackgroundActivitySession?
-    private var backgroundReasons = Set<String>()
     /// آخر مرة تحرك فيها الجهاز أكثر من ١٥٠ م (لإيقاف الموقع في الخلفية عند الوقوف الطويل أثناء ملاحة فقط).
     private var moveAnchor: CLLocation?
     private var lastMovedAt = Date()
-    /// أُوقف الموقع في الخلفية بسبب الوقوف الطويل؛ يعود تلقائيًا عند فتح التطبيق.
-    private var idleSuspended = false
     nonisolated static let idleSuspendAfter: TimeInterval = 20 * 60
-    /// يتحقق هل السبب ما زال قائمًا فعلًا (الملاحة/التسجيل/CarPlay). يضبطه AppEnvironment.
-    var reasonIsActive: (@MainActor (String) -> Bool)?
-    /// الأسباب الحالية لاستخدام الموقع في الخلفية (لشاشة الإعدادات).
-    @Published private(set) var activeBackgroundReasons: [String] = []
 
-    /// يزيل الأسباب المنتهية، وفي الخلفية بلا أي سبب يوقف الموقع تمامًا.
-    func reconcileBackgroundReasons() {
-        if let check = reasonIsActive {
-            for r in backgroundReasons where !check(r) { endBackgroundUpdates(reason: r) }
-        }
-        if backgroundReasons.isEmpty, UIApplication.shared.applicationState == .background, isUpdating {
-            stopAll()
+    /// المصدر الوحيد لقرار استخدام الموقع في الخلفية: يُحسب من الحالة الفعلية للتطبيق في كل مرة
+    /// (ملاحة نشطة لم تصل، أو تسجيل مسار شغال)، لا من عدّاد أسباب قد يبقى معلقًا. يضبطه AppEnvironment.
+    var backgroundNeed: (@MainActor () -> BackgroundNeed)?
+
+    struct BackgroundNeed: Equatable {
+        var navigating = false
+        var recording = false
+        var any: Bool { navigating || recording }
+        var titles: [String] { (navigating ? ["ملاحة نشطة"] : []) + (recording ? ["تسجيل مسار"] : []) }
+    }
+
+    /// سبب استخدام الموقع في الخلفية الآن (لشاشة الإعدادات).
+    @Published private(set) var backgroundUse = BackgroundNeed()
+    /// أوقفه المستخدم يدويًا من الإعدادات: لا يعمل في الخلفية حتى تبدأ ملاحة أو تسجيل جديد.
+    private var userDisabledBackground = false
+
+    nonisolated static func shouldRunInBackground(need: BackgroundNeed, stationaryFor: TimeInterval) -> Bool {
+        if need.recording { return true }
+        // الملاحة وحدها: إذا الجوال واقف ٢٠ دقيقة لا داعي لاستمرار الموقع في الخلفية
+        return need.navigating && stationaryFor < idleSuspendAfter
+    }
+
+    /// يطبّق القرار: يسمح بالخلفية فقط عند الحاجة، وفي الخلفية بلا حاجة يوقف الموقع كليًا.
+    func applyBackgroundPolicy() {
+        let need = backgroundNeed?() ?? BackgroundNeed()
+        let inBackground = UIApplication.shared.applicationState == .background
+        let run = !userDisabledBackground && isAuthorized
+            && Self.shouldRunInBackground(need: need, stationaryFor: inBackground ? Date().timeIntervalSince(lastMovedAt) : 0)
+        backgroundUse = run ? need : BackgroundNeed()
+        if run {
+            manager.allowsBackgroundLocationUpdates = true
+            manager.showsBackgroundLocationIndicator = true
+            if backgroundSession == nil { backgroundSession = CLBackgroundActivitySession() }
+            backgroundEnabled = true
+            if !isUpdating { start() }
+        } else {
+            backgroundSession?.invalidate()
+            backgroundSession = nil
+            manager.allowsBackgroundLocationUpdates = false
+            manager.showsBackgroundLocationIndicator = false
+            backgroundEnabled = false
+            if inBackground && isUpdating {
+                manager.stopUpdatingLocation()
+                manager.stopUpdatingHeading()
+                isUpdating = false
+            }
         }
     }
 
     /// إيقاف استخدام الموقع في الخلفية يدويًا من الإعدادات؛ يبقى الموقع شغالًا ما دام التطبيق مفتوحًا.
     func disableBackground() {
-        backgroundReasons.removeAll()
-        activeBackgroundReasons = []
-        backgroundSession?.invalidate()
-        backgroundSession = nil
-        manager.allowsBackgroundLocationUpdates = false
-        manager.showsBackgroundLocationIndicator = false
-        backgroundEnabled = false
-    }
-
-    /// إيقاف الموقع كليًا (في الخلفية بلا أي سبب).
-    func stopAll() {
-        backgroundReasons.removeAll()
-        activeBackgroundReasons = []
-        backgroundSession?.invalidate()
-        backgroundSession = nil
-        manager.allowsBackgroundLocationUpdates = false
-        manager.showsBackgroundLocationIndicator = false
-        backgroundEnabled = false
-        manager.stopUpdatingLocation()
-        manager.stopUpdatingHeading()
-        isUpdating = false
+        userDisabledBackground = true
+        applyBackgroundPolicy()
     }
     private var lastKnownKey = "lastKnownLocation"
 
@@ -145,14 +158,17 @@ final class LocationManager: NSObject, ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { MainActor.assumeIsolated { self?.updateHeadingOrientation() } }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reconcileBackgroundReasons() }
+            MainActor.assumeIsolated { self?.applyBackgroundPolicy() }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.updateHeadingOrientation()
-                self?.resumeAfterIdleIfNeeded()
-                // أُوقف الموقع في الخلفية لعدم وجود سبب: يعود عند فتح التطبيق
-                if let self, !self.isUpdating { self.start() }
+                // أُوقف الموقع في الخلفية: يعود عند فتح التطبيق
+                if let self {
+                    self.lastMovedAt = Date()
+                    if !self.isUpdating { self.start() }
+                    self.applyBackgroundPolicy()
+                }
             }
         }
         applyBatteryMode()
@@ -220,7 +236,7 @@ final class LocationManager: NSObject, ObservableObject {
     }
 
     func stop() {
-        guard backgroundReasons.isEmpty else { return } // لا نوقف التحديثات أثناء تسجيل أو ملاحة
+        guard !backgroundUse.any else { return } // لا نوقف التحديثات أثناء تسجيل أو ملاحة
         manager.stopUpdatingLocation()
         manager.stopUpdatingHeading()
         isUpdating = false
@@ -243,32 +259,17 @@ final class LocationManager: NSObject, ObservableObject {
         applyBatteryMode()
     }
 
-    /// يفعّل الاستمرار في الخلفية لسبب محدد (تسجيل، ملاحة، CarPlay). يعود للوضع العادي بعد زوال كل الأسباب.
+    /// تُستدعى عند بدء ملاحة أو تسجيل: تلغي الإيقاف اليدوي وتعيد حساب القرار.
     func beginBackgroundUpdates(reason: String) {
-        backgroundReasons.insert(reason)
-        activeBackgroundReasons = backgroundReasons.sorted()
-        if reason != "navigation" { idleSuspended = false }
+        userDisabledBackground = false
         lastMovedAt = Date()
-        guard isAuthorized else { return }
-        manager.allowsBackgroundLocationUpdates = true
-        manager.showsBackgroundLocationIndicator = true
-        if backgroundSession == nil {
-            // iOS 17: يحافظ على صلاحية "أثناء الاستخدام" في الخلفية مع إظهار مؤشر للمستخدم.
-            backgroundSession = CLBackgroundActivitySession()
-        }
-        backgroundEnabled = true
-        if !isUpdating { start() }
+        moveAnchor = nil
+        applyBackgroundPolicy()
     }
 
+    /// تُستدعى عند انتهاء ملاحة أو تسجيل: يعاد حساب القرار من الحالة الفعلية.
     func endBackgroundUpdates(reason: String) {
-        backgroundReasons.remove(reason)
-        activeBackgroundReasons = backgroundReasons.sorted()
-        guard backgroundReasons.isEmpty else { return }
-        backgroundSession?.invalidate()
-        backgroundSession = nil
-        manager.allowsBackgroundLocationUpdates = false
-        manager.showsBackgroundLocationIndicator = false
-        backgroundEnabled = false
+        applyBackgroundPolicy()
     }
 
     // MARK: - الحالة المشتقة
@@ -325,37 +326,7 @@ final class LocationManager: NSObject, ObservableObject {
                 lastMovedAt = Date()
             }
         }
-        if UIApplication.shared.applicationState == .background { reconcileBackgroundReasons() }
-        suspendIfIdleInBackground()
-    }
-
-    /// أسباب يكفي فيها الوقوف الطويل لإيقاف الموقع في الخلفية (الملاحة فقط). التسجيل وCarPlay لا يوقفان.
-    nonisolated static func canIdleSuspend(reasons: Set<String>, stationaryFor: TimeInterval) -> Bool {
-        !reasons.isEmpty && reasons.isSubset(of: ["navigation"]) && stationaryFor >= idleSuspendAfter
-    }
-
-    /// في الخلفية وأثناء ملاحة فقط: إذا لم يتحرك الجهاز ٢٠ دقيقة نوقف الموقع حتى يُفتح التطبيق مرة أخرى.
-    private func suspendIfIdleInBackground() {
-        guard !idleSuspended, backgroundEnabled, UIApplication.shared.applicationState == .background,
-              Self.canIdleSuspend(reasons: backgroundReasons, stationaryFor: Date().timeIntervalSince(lastMovedAt)) else { return }
-        idleSuspended = true
-        backgroundSession?.invalidate()
-        backgroundSession = nil
-        manager.allowsBackgroundLocationUpdates = false
-        manager.showsBackgroundLocationIndicator = false
-        backgroundEnabled = false
-        manager.stopUpdatingLocation()
-        manager.stopUpdatingHeading()
-        isUpdating = false
-    }
-
-    private func resumeAfterIdleIfNeeded() {
-        guard idleSuspended else { return }
-        idleSuspended = false
-        lastMovedAt = Date()
-        moveAnchor = nil
-        if let any = backgroundReasons.first { beginBackgroundUpdates(reason: any) }
-        start()
+        if UIApplication.shared.applicationState == .background { applyBackgroundPolicy() }
     }
 
     fileprivate func handle(error: Error) {
@@ -378,10 +349,7 @@ final class LocationManager: NSObject, ObservableObject {
         isFullAccuracy = manager.accuracyAuthorization == .fullAccuracy
         if isAuthorized {
             start()
-            if !backgroundReasons.isEmpty {
-                let reasons = backgroundReasons
-                reasons.forEach { beginBackgroundUpdates(reason: $0) }
-            }
+            applyBackgroundPolicy()
         } else if isDenied {
             isUpdating = false
         }

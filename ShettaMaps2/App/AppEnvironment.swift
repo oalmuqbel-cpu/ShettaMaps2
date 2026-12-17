@@ -100,20 +100,18 @@ final class AppEnvironment {
         recorder = rec
         trips = TripManager(context: finalContainer.mainContext, recorder: rec, navigation: nav, location: loc)
         nav.attach(location: loc)
-        // كل سبب لاستخدام الموقع في الخلفية يُتحقق منه مقابل الحالة الفعلية، فلا يبقى سبب منتهٍ شغالًا
-        loc.reasonIsActive = { [weak rec, weak nav] reason in
-            switch reason {
-            case "navigation": return nav?.snapshot.isNavigating ?? false
-            case "recording": return rec?.isActive ?? false
-            case "carplay":
-                // نتحقق من وجود مشهد CarPlay فعليًا، لا من آخر حدث وصل (قد لا يصل حدث الانقطاع عند فصل السلك)
-                let scene = UIApplication.shared.connectedScenes.contains {
-                    $0.session.role == .carTemplateApplication && $0.activationState != .unattached
-                }
-                return scene
-            default: return true
-            }
+        // قرار الموقع في الخلفية يُحسب دائمًا من الحالة الفعلية: ملاحة لم تصل بعد، أو تسجيل شغال (غير موقوف يدويًا)
+        loc.backgroundNeed = { [weak rec, weak nav] in
+            LocationManager.BackgroundNeed(
+                navigating: (nav?.snapshot.isNavigating ?? false) && nav?.snapshot.status != .arrived,
+                recording: rec?.state == .recording)
         }
+        rec.$state.removeDuplicates().receive(on: RunLoop.main)
+            .sink { _ in LocationManager.shared.applyBackgroundPolicy() }
+            .store(in: &cancellables)
+        nav.$snapshot.map(\.status).removeDuplicates().receive(on: RunLoop.main)
+            .sink { _ in LocationManager.shared.applyBackgroundPolicy() }
+            .store(in: &cancellables)
         seedIfNeeded()
         recorder.recoverUnfinishedTrackIfNeeded()
         NavigationVoice.shared.start()
