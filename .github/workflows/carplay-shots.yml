@@ -61,9 +61,26 @@ jobs:
             if [ "$S" = map ]; then t 40 xcrun simctl launch "$UDID" $BID
             else t 40 xcrun simctl launch "$UDID" $BID -CarPlayScreen "$S"; fi
             sleep 4
-            t 20 xcrun simctl location "$UDID" set "$LOC"
+            if [ "$S" = selftest ]; then
+              # قيادة محاكاة باتجاه الشمال الشرقي بسرعة 15 م/ث أثناء الفحص
+              END=$(python3 -c "a,b=map(float,'$LOC'.split(','));print(f'{a+0.06:.4f},{b+0.06:.4f}')")
+              t 20 xcrun simctl location "$UDID" start --speed=15 --interval=1 "$LOC" "$END"
+            else t 20 xcrun simctl location "$UDID" set "$LOC"; fi
             # أيقونة التطبيق في الشريط الجانبي لـ CarPlay
             # عدة محاولات نقر (الشريط الجانبي ثم أيقونة الشاشة الرئيسية) مع لقطة بعد كل محاولة
+            if [ "$S" = selftest ]; then
+              # النقر يفتح التطبيق على شاشة السيارة فيبدأ الفحص؛ نتوقف عن النقر فور بدئه
+              DATA=$(xcrun simctl get_app_container "$UDID" $BID data 2>/dev/null || true)
+              for TAP in "53 200 cliclick" "53 200 osa" "205 280 cliclick" "53 215 cliclick" "205 300 osa" "53 200 cliclick"; do
+                [ -f "$DATA/Documents/CarPlaySelfTest/report.txt" ] && break
+                t 30 python3 ci/carplay_tap.py shots/windows.txt $TAP
+                sleep 8
+              done
+              echo "report exists: $([ -f "$DATA/Documents/CarPlaySelfTest/report.txt" ] && echo yes || echo no)"
+              sleep 40
+              t 30 xcrun simctl io "$UDID" screenshot --display=external "shots/cp-$S.png"
+              continue
+            fi
             N=0
             for TAP in "53 200 cliclick" "53 200 osa" "205 280 cliclick" "53 215 cliclick" "205 300 osa"; do
               N=$((N+1))
@@ -76,6 +93,10 @@ jobs:
             sleep 18
             t 30 xcrun simctl io "$UDID" screenshot --display=external "shots/cp-$S.png"
           done
+          # تقرير الفحص الآلي وصوره من مجلد التطبيق
+          DATA=$(xcrun simctl get_app_container "$UDID" $BID data 2>/dev/null || true)
+          [ -n "$DATA" ] && cp -R "$DATA/Documents/CarPlaySelfTest" shots/ 2>/dev/null || true
+          ls -la shots/CarPlaySelfTest 2>/dev/null && cat shots/CarPlaySelfTest/report.txt || true
           t 120 xcrun simctl spawn "$UDID" log show --last 20m --style compact \
             --predicate 'process == "ShettaMaps2" AND (eventMessage CONTAINS[c] "scene" OR eventMessage CONTAINS[c] "carplay" OR messageType == error OR messageType == fault)' > shots/applog.txt 2>&1
           tail -150 shots/applog.txt | cut -c1-300
@@ -93,9 +114,10 @@ jobs:
         if: always()
         run: |
           OUT=ci-shots/carplay
-          mkdir -p "$OUT"; rm -f "$OUT"/*
+          rm -rf "$OUT"; mkdir -p "$OUT"
           mkdir -p "$OUT/crash"; cp shots/crash/* "$OUT/crash/" 2>/dev/null || true
           cp shots/applog.txt "$OUT/" 2>/dev/null || true
+          cp -R shots/CarPlaySelfTest "$OUT/selftest" 2>/dev/null || true
           for f in shots/*.png; do sips -s format jpeg -s formatOptions 80 "$f" --out "$OUT/$(basename "${f%.png}").jpg" >/dev/null; done
           ls "$OUT"
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
