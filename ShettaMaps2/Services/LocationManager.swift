@@ -84,8 +84,12 @@ final class LocationManager: NSObject, ObservableObject {
     struct BackgroundNeed: Equatable {
         var navigating = false
         var recording = false
-        var any: Bool { navigating || recording }
-        var titles: [String] { (navigating ? ["ملاحة نشطة"] : []) + (recording ? ["تسجيل مسار"] : []) }
+        /// سَمْت ظاهر على شاشة السيارة الآن (مشهد CarPlay في المقدمة).
+        var carPlay = false
+        var any: Bool { navigating || recording || carPlay }
+        var titles: [String] {
+            (navigating ? ["ملاحة نشطة"] : []) + (recording ? ["تسجيل مسار"] : []) + (carPlay ? ["شاشة السيارة"] : [])
+        }
     }
 
     /// سبب استخدام الموقع في الخلفية الآن (لشاشة الإعدادات).
@@ -95,6 +99,8 @@ final class LocationManager: NSObject, ObservableObject {
 
     nonisolated static func shouldRunInBackground(need: BackgroundNeed, stationaryFor: TimeInterval) -> Bool {
         if need.recording { return true }
+        // الخريطة ظاهرة على شاشة السيارة: لازم تتبع موقعك حتى لو الجوال مقفول (السيارة شغالة أصلًا)
+        if need.carPlay { return true }
         // الملاحة وحدها: إذا الجوال واقف ٢٠ دقيقة لا داعي لاستمرار الموقع في الخلفية
         return need.navigating && stationaryFor < idleSuspendAfter
     }
@@ -102,6 +108,8 @@ final class LocationManager: NSObject, ObservableObject {
     /// يطبّق القرار: يسمح بالخلفية فقط عند الحاجة، وفي الخلفية بلا حاجة يوقف الموقع كليًا.
     func applyBackgroundPolicy() {
         let need = backgroundNeed?() ?? BackgroundNeed()
+        navigatingNow = need.navigating
+        applyBatteryMode()
         let inBackground = UIApplication.shared.applicationState == .background
         let run = !userDisabledBackground && isAuthorized
             && Self.shouldRunInBackground(need: need, stationaryFor: inBackground ? Date().timeIntervalSince(lastMovedAt) : 0)
@@ -243,13 +251,21 @@ final class LocationManager: NSObject, ObservableObject {
     }
 
     private var automotive = false
+    /// آخر حالة ملاحة معروفة (تُحدّث مع كل حساب لقرار الخلفية).
+    private var navigatingNow = false
 
     func applyBatteryMode() {
         let mode = batteryMode
         // في السيارة (الجهاز يشحن): أعلى دقة وتحديث كل ثانية حتى لو كانت السيارة واقفة أو بطيئة،
         // وإلا يتوقف وصول القراءات بسبب مسافة التحديث فتظهر السرعة «—» بدل الرقم
-        manager.desiredAccuracy = automotive ? kCLLocationAccuracyBestForNavigation : mode.desiredAccuracy
-        manager.distanceFilter = automotive ? kCLDistanceFilterNone : mode.distanceFilter
+        // أعلى دقة (دمج الحساسات) فقط أثناء الملاحة؛ في السيارة بلا ملاحة دقة عالية عادية أخف على الجهاز وأقل حرارة
+        let accuracy = automotive ? (navigatingNow ? kCLLocationAccuracyBestForNavigation : kCLLocationAccuracyBest) : mode.desiredAccuracy
+        if manager.desiredAccuracy != accuracy { manager.desiredAccuracy = accuracy }
+        let filter = automotive ? kCLDistanceFilterNone : mode.distanceFilter
+        if manager.distanceFilter != filter { manager.distanceFilter = filter }
+        // في السيارة اتجاه السير يؤخذ من حركة السيارة، فلا حاجة لتحديث البوصلة مع كل درجتين
+        let hf: CLLocationDegrees = automotive ? 10 : 2
+        if manager.headingFilter != hf { manager.headingFilter = hf }
     }
 
     /// يُستخدم عند الاتصال بـ CarPlay لتحسين تقدير اتجاه السيارة وقراءة السرعة كل ثانية.

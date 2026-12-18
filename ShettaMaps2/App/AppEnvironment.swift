@@ -104,7 +104,8 @@ final class AppEnvironment {
         loc.backgroundNeed = { [weak rec, weak nav] in
             LocationManager.BackgroundNeed(
                 navigating: (nav?.snapshot.isNavigating ?? false) && nav?.snapshot.status != .arrived,
-                recording: rec?.state == .recording)
+                recording: rec?.state == .recording,
+                carPlay: CarPlayConnectionMonitor.isCarPlaySceneInForeground)
         }
         rec.$state.removeDuplicates().receive(on: RunLoop.main)
             .sink { _ in LocationManager.shared.applyBackgroundPolicy() }

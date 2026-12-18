@@ -460,6 +460,12 @@ final class CarPlayMapViewController: UIViewController {
                 m.setCamera(camera, animated: false)
                 return
             }
+            // السيارة واقفة (إشارة، زحمة): لا نعيد رسم الخريطة كل ثانية بلا تغيير، فهذا يسخّن الجهاز
+            let cur = m.camera
+            let moved = GeoMath.distance(cur.centerCoordinate, center)
+            let turned = abs(((cur.heading - heading).truncatingRemainder(dividingBy: 360) + 540).truncatingRemainder(dividingBy: 360) - 180)
+            let zoomed = abs(cur.centerCoordinateDistance - distance) / max(distance, 1)
+            if moved < 3, turned < 3, zoomed < 0.03 { return }
             // حركة متصلة بين القراءات (كل ثانية) بدل القفز
             UIView.animate(withDuration: 0.95, delay: 0, options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]) {
                 m.camera = camera

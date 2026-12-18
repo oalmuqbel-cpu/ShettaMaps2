@@ -1,4 +1,6 @@
 import Foundation
+import UIKit
+import CarPlay
 
 /// يتتبع حالة اتصال CarPlay ويحتفظ بسجل أحداث لشاشة الاختبار في الإعدادات.
 @MainActor
@@ -18,6 +20,17 @@ final class CarPlayConnectionMonitor: ObservableObject {
     @Published private(set) var connectionCount = 0
 
     private init() {}
+
+    /// هل خريطة سَمْت ظاهرة الآن على شاشة السيارة (الشاشة الرئيسية أو اللوحة أو العدادات)؟
+    /// نقرأ حالة المشهد نفسه لا آخر حدث اتصال، لأن حدث الانقطاع قد لا يصل عند فصل السلك.
+    static var isCarPlaySceneInForeground: Bool {
+        UIApplication.shared.connectedScenes.contains { scene in
+            let isCar = scene is CPTemplateApplicationScene
+                || scene is CPTemplateApplicationDashboardScene
+                || scene is CPTemplateApplicationInstrumentClusterScene
+            return isCar && (scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive)
+        }
+    }
 
     func carPlayConnected() {
         isConnected = true
