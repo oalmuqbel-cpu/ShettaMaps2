@@ -143,26 +143,31 @@ private struct DesertMapCanvas: View {
             ctx.stroke(road, with: .color(.white), style: StrokeStyle(lineWidth: 9, lineCap: .round))
             ctx.stroke(road, with: .color(Color(red: 0.87, green: 0.80, blue: 0.70)), style: StrokeStyle(lineWidth: 1))
 
-            // الردمية: من الطريق المعبّد إلى داخل النفود
-            let track = Self.trackPath(in: size)
+            // الردمية: من الطريق المعبّد إلى داخل النفود (نقاط محسوبة مسبقًا بطول متساوٍ)
+            let pts = Self.trackPoints.map { p($0.x, $0.y) }
+            var track = Path()
+            track.addLines(pts)
             ctx.stroke(track, with: .color(Color(red: 0.55, green: 0.38, blue: 0.22).opacity(0.55)),
                        style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [7, 6]))
 
-            // أثر السيارة
-            let trail = track.trimmedPath(from: 0, to: max(progress, 0.001))
+            // أثر السيارة حتى موقعها الحالي
+            let f = max(0, min(1, progress)) * Double(pts.count - 1)
+            let i = min(Int(f), pts.count - 2)
+            let frac = f - Double(i)
+            let here = CGPoint(x: pts[i].x + (pts[i + 1].x - pts[i].x) * frac, y: pts[i].y + (pts[i + 1].y - pts[i].y) * frac)
+            var trail = Path()
+            trail.addLines(Array(pts[0...i]) + [here])
             ctx.stroke(trail, with: .color(Theme.desertOrange), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
 
             // الوجهة
-            if let end = track.trimmedPath(from: 0, to: 1).currentPoint {
-                ctx.fill(Path(ellipseIn: CGRect(x: end.x - 9, y: end.y - 9, width: 18, height: 18)),
-                         with: .color(Theme.brown))
+            if let end = pts.last {
+                ctx.fill(Path(ellipseIn: CGRect(x: end.x - 9, y: end.y - 9, width: 18, height: 18)), with: .color(Theme.brown))
                 ctx.fill(Path(ellipseIn: CGRect(x: end.x - 4, y: end.y - 4, width: 8, height: 8)), with: .color(.white))
             }
 
-            // السيارة: مؤشر اتجاه في دائرة
-            guard let here = trail.currentPoint else { return }
-            let back = track.trimmedPath(from: 0, to: max(progress - 0.01, 0)).currentPoint ?? CGPoint(x: here.x, y: here.y + 1)
-            let angle = atan2(here.y - back.y, here.x - back.x) + .pi / 2
+            // السيارة: مؤشر اتجاه في دائرة، يتجه مع اتجاه الحركة
+            let a = pts[i], b = pts[i + 1]
+            let angle = atan2(b.y - a.y, b.x - a.x) + .pi / 2
             ctx.fill(Path(ellipseIn: CGRect(x: here.x - 26, y: here.y - 26, width: 52, height: 52)),
                      with: .color(Theme.desertOrange.opacity(0.18)))
             ctx.fill(Path(ellipseIn: CGRect(x: here.x - 15, y: here.y - 15, width: 30, height: 30)), with: .color(.white))
@@ -178,14 +183,35 @@ private struct DesertMapCanvas: View {
         .accessibilityHidden(true)
     }
 
-    static func trackPath(in size: CGSize) -> Path {
-        let w = size.width, h = size.height
-        func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * w, y: y * h) }
-        var t = Path()
-        t.move(to: p(0.30, 0.135))
-        t.addCurve(to: p(0.42, 0.42), control1: p(0.28, 0.25), control2: p(0.48, 0.30))
-        t.addCurve(to: p(0.62, 0.66), control1: p(0.36, 0.55), control2: p(0.62, 0.52))
-        t.addCurve(to: p(0.50, 0.80), control1: p(0.62, 0.74), control2: p(0.52, 0.74))
-        return t
-    }
+    /// مسار الردمية بإحداثيات نسبية (٠-١)، منحنيات بيزيه مقسومة إلى نقاط متساوية البعد تقريبًا.
+    static let trackPoints: [CGPoint] = {
+        typealias Seg = (CGPoint, CGPoint, CGPoint, CGPoint)
+        let segs: [Seg] = [
+            (CGPoint(x: 0.30, y: 0.135), CGPoint(x: 0.28, y: 0.25), CGPoint(x: 0.48, y: 0.30), CGPoint(x: 0.42, y: 0.42)),
+            (CGPoint(x: 0.42, y: 0.42), CGPoint(x: 0.36, y: 0.55), CGPoint(x: 0.62, y: 0.52), CGPoint(x: 0.62, y: 0.66)),
+            (CGPoint(x: 0.62, y: 0.66), CGPoint(x: 0.62, y: 0.74), CGPoint(x: 0.52, y: 0.74), CGPoint(x: 0.50, y: 0.80))
+        ]
+        func bez(_ s: Seg, _ t: Double) -> CGPoint {
+            let u = 1 - t
+            let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+            return CGPoint(x: a * s.0.x + b * s.1.x + c * s.2.x + d * s.3.x, y: a * s.0.y + b * s.1.y + c * s.2.y + d * s.3.y)
+        }
+        var dense: [CGPoint] = []
+        for s in segs { for k in 0..<100 { dense.append(bez(s, Double(k) / 100)) } }
+        dense.append(segs.last!.3)
+        // إعادة التقسيم بطول متساوٍ حتى تكون سرعة السيارة ثابتة
+        var cum: [Double] = [0]
+        for k in 1..<dense.count { cum.append(cum[k - 1] + hypot(dense[k].x - dense[k - 1].x, dense[k].y - dense[k - 1].y)) }
+        let total = cum.last!
+        var out: [CGPoint] = []
+        var j = 0
+        for n in 0...160 {
+            let target = total * Double(n) / 160
+            while j < cum.count - 2 && cum[j + 1] < target { j += 1 }
+            let span = cum[j + 1] - cum[j]
+            let f = span > 0 ? (target - cum[j]) / span : 0
+            out.append(CGPoint(x: dense[j].x + (dense[j + 1].x - dense[j].x) * f, y: dense[j].y + (dense[j + 1].y - dense[j].y) * f))
+        }
+        return out
+    }()
 }
