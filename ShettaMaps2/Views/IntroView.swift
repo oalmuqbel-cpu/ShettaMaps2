@@ -26,9 +26,9 @@ struct IntroView: View {
         .contentShape(Rectangle())
         .onTapGesture { finish() }
         .task {
-            // احتياط: لا تبقى الحركة أكثر من ٨ ثوانٍ مهما حدث
+            // احتياط: لا تبقى الحركة أكثر من ١٥ ثانية مهما حدث (الجهاز البطيء يبطئ الحركة ولا يقطعها)
             guard frozenTime == nil else { return }
-            try? await Task.sleep(for: .seconds(8))
+            try? await Task.sleep(for: .seconds(15))
             finish()
         }
         .accessibilityElement(children: .ignore)
