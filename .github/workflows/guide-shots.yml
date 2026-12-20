@@ -62,6 +62,16 @@ jobs:
           i=1
           for s in ${{ inputs.screens || 'map filter pick record search coords save places offline trips tracks settings' }}; do
             echo "== $s"
+            if [ "$s" = "introvideo" ]; then
+              # تسجيل حركة الافتتاح فيديو
+              xcrun simctl io "$UDID" recordVideo --codec h264 --force "shots/intro.mp4" & RP=$!
+              sleep 2
+              t 60 xcrun simctl launch "$UDID" $BID -GuideScreen introvideo || true
+              sleep 7
+              kill -INT $RP; wait $RP || true
+              t 30 xcrun simctl terminate "$UDID" $BID || true
+              i=$((i+1)); sleep 2; continue
+            fi
             t 60 xcrun simctl launch "$UDID" $BID -GuideScreen $s || echo "launch failed: $s"
             sleep 2; t 30 xcrun simctl location "$UDID" set 24.7136,46.6753 || true
             sleep 14
@@ -90,6 +100,7 @@ jobs:
           OUT="${{ inputs.out || 'docs/guide' }}"
           mkdir -p "$OUT"; rm -f "$OUT"/*
           for f in shots/*.png; do sips -s format jpeg -s formatOptions 85 "$f" --out "$OUT/$(basename "${f%.png}").jpg" >/dev/null; done
+          cp shots/*.mp4 "$OUT"/ 2>/dev/null || true
           ls "$OUT"
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
           git add "$OUT"; git commit -m "صور الشاشات: $OUT" || true

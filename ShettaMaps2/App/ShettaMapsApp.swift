@@ -51,7 +51,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         MainActor.assumeIsolated {
             _ = AppEnvironment.shared
-            AppEnvironment.shared.location.start()
+            // أول تشغيل: إذن الموقع يُطلب من شاشة الترحيب بعد شرح سببه
+            let loc = AppEnvironment.shared.location
+            if UserDefaults.standard.bool(forKey: "onboardingDone") || loc.authorization != .notDetermined {
+                loc.start()
+            }
             FollowService.registerBackgroundRefresh()
             FollowService.scheduleBackgroundRefresh()
             Self.startDemoNavigationIfRequested()

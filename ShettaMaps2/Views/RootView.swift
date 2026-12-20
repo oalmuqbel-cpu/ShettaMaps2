@@ -5,7 +5,28 @@ import Combine
 struct RootView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @EnvironmentObject private var location: LocationManager
-    @State private var showSplash = true
+    @State private var showIntro = true
+    /// شاشة الترحيب تظهر مرة واحدة فقط عند أول تشغيل.
+    @AppStorage("onboardingDone") private var onboardingDone = false
+
+    /// في صور الدليل: لا ترحيب، والحركة تُثبَّت عند لحظة معينة إذا طُلبت.
+    private var guide: String? {
+        #if DEBUG
+        return GuideScreens.requested
+        #else
+        return nil
+        #endif
+    }
+
+    private var showOnboarding: Bool {
+        if guide == "onboarding" { return true }
+        return guide == nil && !onboardingDone
+    }
+
+    private var frozenIntro: Double? {
+        guard let g = guide, g.hasPrefix("intro"), let v = Double(g.dropFirst(5)) else { return nil }
+        return v
+    }
 
     var body: some View {
         ZStack {
@@ -16,18 +37,27 @@ struct RootView: View {
                     PhoneRootView()
                 }
             }
-            if showSplash {
-                SplashView().transition(.opacity).zIndex(1)
+            if showOnboarding && !showIntro {
+                OnboardingView { withAnimation(.easeInOut(duration: 0.35)) { onboardingDone = true } }
+                    .transition(.opacity).zIndex(1)
+            }
+            if showIntro {
+                IntroView(frozenTime: frozenIntro) {
+                    withAnimation(.easeInOut(duration: 0.45)) { showIntro = false }
+                }
+                .transition(.opacity).zIndex(2)
             }
             #if DEBUG
-            if GuideScreens.requested == "gauge" { GaugePreviewBoard().zIndex(2) }
+            if GuideScreens.requested == "gauge" { GaugePreviewBoard().zIndex(3) }
             #endif
         }
-        .onAppear { location.start() }
+        .onAppear {
+            // إذن الموقع يُطلب من زر «ابدأ» في شاشة الترحيب، لا فور فتح التطبيق
+            if !showOnboarding || location.authorization != .notDetermined { location.start() }
+        }
         .task {
-            // وقت قصير تتجهز فيه الخريطة خلف الشاشة ثم تختفي بانسياب
-            try? await Task.sleep(for: .milliseconds(1100))
-            withAnimation(.easeInOut(duration: 0.4)) { showSplash = false }
+            // صور الدليل العادية: لا حاجة للحركة
+            if guide != nil && frozenIntro == nil && guide != "introvideo" { showIntro = false }
         }
     }
 }

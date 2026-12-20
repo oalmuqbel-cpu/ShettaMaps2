@@ -126,6 +126,21 @@ enum GuideScreens {
             router.mapSheet = .trips
         case "tracks":
             router.selectedSection = .tracks
+        case "dashboard":
+            // مسارات تجريبية موزعة على آخر أسبوعين لعرض لوحة الملخص
+            let ctx = env.container.mainContext
+            let cal = Calendar.current
+            for (daysBack, km, mins) in [(0, 18.4, 52.0), (1, 6.2, 20.0), (3, 42.0, 95.0), (5, 12.5, 35.0), (9, 30.0, 80.0), (12, 22.0, 60.0)] {
+                let start = cal.date(byAdding: .day, value: -daysBack, to: Date())!.addingTimeInterval(-3600)
+                let t = RecordedTrack(name: "طلعة \(daysBack + 1)", startedAt: start)
+                t.points = demoTrackPoints(around: GeoMath.destination(from: here, distance: km * 300, bearing: Double(daysBack) * 40), bearing: 40, legs: 2)
+                t.distanceMeters = km * 1000
+                t.elapsedSeconds = mins * 60
+                t.isComplete = true
+                ctx.insert(t)
+            }
+            try? ctx.save()
+            router.selectedSection = .tracks
         case "settings":
             router.selectedSection = .settings
         // لقطات التحقق من الميزات الجديدة

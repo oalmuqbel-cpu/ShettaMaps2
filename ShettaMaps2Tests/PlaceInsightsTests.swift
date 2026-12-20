@@ -44,3 +44,30 @@ final class PlaceInsightsTests: XCTestCase {
         XCTAssertEqual(a, b)
     }
 }
+
+/// لوحة ملخص المسارات.
+final class TracksSummaryTests: XCTestCase {
+    func testWeekTotalsAndDays() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Riyadh")!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 12))!
+        func ago(_ d: Int) -> Date { cal.date(byAdding: .day, value: -d, to: now)! }
+        let s = TracksSummary.make([(ago(0), 10_000, 600), (ago(2), 5_000, 300), (ago(8), 20_000, 1200)], now: now, calendar: cal)
+        XCTAssertEqual(s.days.count, 7)
+        XCTAssertEqual(s.days.last?.meters, 10_000)
+        XCTAssertEqual(s.weekMeters, 15_000)
+        XCTAssertEqual(s.lastWeekMeters, 20_000)
+        XCTAssertEqual(s.totalMeters, 35_000)
+        XCTAssertEqual(s.longestMeters, 20_000)
+        XCTAssertEqual(s.count, 3)
+        // ٢٠ ديسمبر ٢٠٢٦ يوم أحد
+        XCTAssertEqual(s.days.last?.label, "أحد")
+    }
+
+    func testGreeting() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Riyadh")!
+        XCTAssertEqual(TracksSummary.greeting(at: cal.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 8))!, calendar: cal), "صباح الخير")
+        XCTAssertEqual(TracksSummary.greeting(at: cal.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 20))!, calendar: cal), "مساء الخير")
+    }
+}

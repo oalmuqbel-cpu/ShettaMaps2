@@ -37,6 +37,11 @@ struct TracksListView: View {
                     }
                 }
             }
+            if !tracks.isEmpty {
+                Section {
+                    TracksSummaryCard(summary: TracksSummary.make(tracks.map { (start: $0.startedAt, meters: $0.distanceMeters, seconds: $0.elapsedSeconds) }))
+                }
+            }
             if tracks.isEmpty {
                 ContentUnavailableView("لا توجد مسارات", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
                                        description: Text("ابدأ تسجيل مسار من الخريطة أو استورد ملف GPX."))
