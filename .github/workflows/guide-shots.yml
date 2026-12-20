@@ -67,7 +67,7 @@ jobs:
               xcrun simctl io "$UDID" recordVideo --codec h264 --force "shots/intro.mp4" & RP=$!
               sleep 2
               t 60 xcrun simctl launch "$UDID" $BID -GuideScreen introvideo || true
-              sleep 7
+              sleep 16
               kill -INT $RP; wait $RP || true
               t 30 xcrun simctl terminate "$UDID" $BID || true
               i=$((i+1)); sleep 2; continue
