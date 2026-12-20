@@ -287,8 +287,11 @@ enum OfflineRouter {
         }
         let coords = legs.flatMap { $0.coords }
         let distance = legs.reduce(0) { $0 + $1.length }
-        let main = Dictionary(grouping: legs.filter { !$0.name.isEmpty }, by: \.name)
-            .mapValues { $0.reduce(0) { $0 + $1.length } }.max { $0.value < $1.value }?.key ?? ""
+        // مقسّم بأنواع صريحة: Xcode 26 كان يعجز عن فحص النوع في تعبير واحد
+        let named = legs.filter { !$0.name.isEmpty }
+        let lengthByName: [String: Double] = Dictionary(grouping: named, by: \.name)
+            .mapValues { group -> Double in group.reduce(0.0) { $0 + $1.length } }
+        let main: String = lengthByName.max { $0.value < $1.value }?.key ?? ""
         return RoadRoute(coordinates: coords, steps: RoadRoutingService.buildSteps(raw), distance: distance,
                          expectedTravelTime: path.cost, name: main)
     }

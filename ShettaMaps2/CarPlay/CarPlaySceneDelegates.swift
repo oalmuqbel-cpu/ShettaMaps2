@@ -12,6 +12,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             AppEnvironment.shared.location.start()
             manager = CarPlayTemplateManager(interfaceController: interfaceController, window: window)
             CarPlayConnectionMonitor.shared.carPlayConnected()
+            CarPlaySceneDelegate.recheckLocationSoon()
         }
     }
 
@@ -23,6 +24,23 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             manager = nil
             window.rootViewController = nil
             CarPlayConnectionMonitor.shared.carPlayDisconnected()
+            Self.recheckLocationSoon()
+        }
+    }
+
+    // سَمْت يظهر أو يختفي من شاشة السيارة (مثلًا فتح السائق تطبيقًا آخر): يعاد حساب قرار الموقع
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        Self.recheckLocationSoon()
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        Self.recheckLocationSoon()
+    }
+
+    /// بعد أن تستقر حالة المشهد (تتغير بعد انتهاء هذا الاستدعاء)
+    static func recheckLocationSoon() {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { AppEnvironment.shared.location.applyBackgroundPolicy() }
         }
     }
 }
@@ -40,6 +58,7 @@ final class CarPlayDashboardSceneDelegate: UIResponder, CPTemplateApplicationDas
             mapController = vc
             dashboardController.shortcutButtons = makeShortcuts(scene: templateApplicationDashboardScene)
             CarPlayConnectionMonitor.shared.setDashboard(true)
+            CarPlaySceneDelegate.recheckLocationSoon()
         }
     }
 
@@ -50,6 +69,7 @@ final class CarPlayDashboardSceneDelegate: UIResponder, CPTemplateApplicationDas
             window.rootViewController = nil
             mapController = nil
             CarPlayConnectionMonitor.shared.setDashboard(false)
+            CarPlaySceneDelegate.recheckLocationSoon()
         }
     }
 

@@ -19,5 +19,9 @@ final class BackgroundLocationTests: XCTestCase {
         // ملاحة: تستمر أثناء السير، وتتوقف بعد ٢٠ دقيقة وقوف
         XCTAssertTrue(LocationManager.shouldRunInBackground(need: N(navigating: true), stationaryFor: 5 * 60))
         XCTAssertFalse(LocationManager.shouldRunInBackground(need: N(navigating: true), stationaryFor: 21 * 60))
+        // سَمْت على شاشة السيارة: يتبع موقعك حتى لو الجوال مقفول، وبلا ملاحة
+        XCTAssertTrue(LocationManager.shouldRunInBackground(need: N(carPlay: true), stationaryFor: 0))
+        XCTAssertTrue(LocationManager.shouldRunInBackground(need: N(carPlay: true), stationaryFor: 30 * 60))
+        XCTAssertTrue(N(carPlay: true).any)
     }
 }
