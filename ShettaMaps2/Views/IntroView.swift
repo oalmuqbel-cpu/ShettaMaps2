@@ -8,7 +8,7 @@ struct IntroView: View {
     let onFinish: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var start = Date()
+    @State private var clock = IntroClock()
     @State private var finished = false
 
     /// مدة الحركة كاملة.
@@ -16,15 +16,19 @@ struct IntroView: View {
 
     var body: some View {
         TimelineView(.animation(paused: frozenTime != nil || finished)) { context in
-            let t = frozenTime ?? context.date.timeIntervalSince(start)
+            let t = frozenTime ?? clock.tick(context.date)
             IntroFrame(t: reduceMotion ? max(t, 2.4) : t)
+                .onChange(of: t >= (reduceMotion ? 1.0 : Self.duration)) { _, done in
+                    if done && frozenTime == nil { finish() }
+                }
         }
         .ignoresSafeArea()
         .contentShape(Rectangle())
         .onTapGesture { finish() }
         .task {
+            // احتياط: لا تبقى الحركة أكثر من ٨ ثوانٍ مهما حدث
             guard frozenTime == nil else { return }
-            try? await Task.sleep(for: .seconds(reduceMotion ? 1.0 : Self.duration))
+            try? await Task.sleep(for: .seconds(8))
             finish()
         }
         .accessibilityElement(children: .ignore)
@@ -37,6 +41,19 @@ struct IntroView: View {
         guard !finished else { return }
         finished = true
         onFinish()
+    }
+}
+
+/// ساعة الحركة: تعد الزمن من أول إطار يظهر فعلًا، ولا تقفز إذا انشغل الجهاز لحظة (أقصى خطوة ١/٢٠ ثانية)،
+/// حتى لا تفوت الحركة على المستخدم أثناء تجهيز التطبيق.
+final class IntroClock {
+    private var last: Date?
+    private(set) var elapsed: Double = 0
+
+    func tick(_ now: Date) -> Double {
+        if let last { elapsed += min(max(now.timeIntervalSince(last), 0), 1.0 / 20) }
+        last = now
+        return elapsed
     }
 }
 
@@ -165,20 +182,24 @@ private struct DesertMapCanvas: View {
                 ctx.fill(Path(ellipseIn: CGRect(x: end.x - 4, y: end.y - 4, width: 8, height: 8)), with: .color(.white))
             }
 
-            // السيارة: مؤشر اتجاه في دائرة، يتجه مع اتجاه الحركة
+            // السيارة: مؤشر اتجاه في دائرة، يتجه مع اتجاه الحركة (الرؤوس محسوبة مباشرة من اتجاه الحركة)
             let a = pts[i], b = pts[i + 1]
-            let angle = atan2(b.y - a.y, b.x - a.x) + .pi / 2
+            let len = max(hypot(b.x - a.x, b.y - a.y), 0.0001)
+            let ux = (b.x - a.x) / len, uy = (b.y - a.y) / len   // اتجاه الحركة
+            let nx = -uy, ny = ux                                 // العمودي عليه
+            func pt(_ along: Double, _ side: Double) -> CGPoint {
+                CGPoint(x: here.x + ux * along + nx * side, y: here.y + uy * along + ny * side)
+            }
             ctx.fill(Path(ellipseIn: CGRect(x: here.x - 26, y: here.y - 26, width: 52, height: 52)),
                      with: .color(Theme.desertOrange.opacity(0.18)))
             ctx.fill(Path(ellipseIn: CGRect(x: here.x - 15, y: here.y - 15, width: 30, height: 30)), with: .color(.white))
             var arrow = Path()
-            arrow.move(to: CGPoint(x: 0, y: -10))
-            arrow.addLine(to: CGPoint(x: 7.5, y: 8))
-            arrow.addLine(to: CGPoint(x: 0, y: 4))
-            arrow.addLine(to: CGPoint(x: -7.5, y: 8))
+            arrow.move(to: pt(10, 0))
+            arrow.addLine(to: pt(-8, 7.5))
+            arrow.addLine(to: pt(-4, 0))
+            arrow.addLine(to: pt(-8, -7.5))
             arrow.closeSubpath()
-            let tr = CGAffineTransform(translationX: here.x, y: here.y).rotated(by: angle)
-            ctx.fill(arrow.applying(tr), with: .color(Theme.desertOrange))
+            ctx.fill(arrow, with: .color(Theme.desertOrange))
         }
         .accessibilityHidden(true)
     }

@@ -71,3 +71,15 @@ final class TracksSummaryTests: XCTestCase {
         XCTAssertEqual(TracksSummary.greeting(at: cal.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 20))!, calendar: cal), "مساء الخير")
     }
 }
+
+/// ساعة حركة الافتتاح لا تقفز إذا انشغل الجهاز.
+final class IntroClockTests: XCTestCase {
+    func testClockClampsLongGaps() {
+        let c = IntroClock()
+        let t0 = Date()
+        XCTAssertEqual(c.tick(t0), 0)
+        XCTAssertEqual(c.tick(t0.addingTimeInterval(1.0 / 60)), 1.0 / 60, accuracy: 1e-9)
+        // توقف ٣ ثوانٍ (تجهيز التطبيق) يُحسب كخطوة صغيرة فقط
+        XCTAssertEqual(c.tick(t0.addingTimeInterval(3)), 1.0 / 60 + 1.0 / 20, accuracy: 1e-9)
+    }
+}
